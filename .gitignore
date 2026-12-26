@@ -1,0 +1,13 @@
+/target
+Cargo.lock
+
+# Editor assistant files never belong in this repo
+[Cc][Ll][Aa][Uu][Dd][Ee].md
+.[Cc][Ll][Aa][Uu][Dd][Ee]/
+AGENTS.md
+.[Cc][Uu]rsor/
+.[Cc][Uu]rsorrules
+.github/[Cc][Oo]pilot-instructions.md
+.[Aa][Ii]der*
+.[Ww][Ii]ndsurfrules
+.continue/

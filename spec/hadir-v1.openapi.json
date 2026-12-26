@@ -1,0 +1,3285 @@
+{
+    "openapi": "3.1.0",
+    "info": {
+        "title": "Hadir API",
+        "version": "1.0.0",
+        "summary": "Commerce and messaging API for Hadir Chat workspaces.",
+        "description": "The public Hadir API, version 1. Two scopes, each on its own key:\n\n- **commerce**: a store or system of the merchant's own («متجر أو نظام آخر (API)»)\n  sends its orders, carts, customers and products; Hadir answers with signed\n  callbacks (status changes, COD answers, notes, cart reminders sent).\n- **messaging**: automation (n8n, Make, Zapier, your own code) sends messages and\n  templates, manages contacts, labels and assignment, creates deals, tasks and\n  appointments, and subscribes to events.\n\n## Authentication and signing\nEvery request carries three headers:\n\n```\nAuthorization: Bearer hdr_<prefix>_<secret>\nX-Hadir-Timestamp: <unix seconds>\nX-Hadir-Signature: sha256=<hex HMAC-SHA256(signing_secret, \"{timestamp}.{METHOD}.{path}.{body}\")>\n```\n\n- `path` is the request path with its query string, e.g. `/api/v1/hadir/commerce/orders/1001`.\n- `body` is the raw request body exactly as sent (empty for GET).\n- The timestamp must be within 5 minutes of our clock.\n- Each signature is accepted once.\n- The key and the signing secret are shown once, when the key is made.\n\n## Idempotency\nSend `Idempotency-Key` (8–100 of `A-Z a-z 0-9 _ -`) on POST, PUT and PATCH.\n\n- The same key with the same request within 24 hours returns the first answer\n  again, with `Idempotent-Replayed: true`.\n- The same key with another request returns `422 idempotency_mismatch`.\n\n## Limits\n- 600 requests a minute per key, and 1,200 a minute per IP.\n- Beyond these: `429 rate_limited` with `Retry-After`.\n\n## Phones and times\n- Phones are full E.164 (`+9665…`). A national number is read in the store's country.\n- Times are ISO 8601. A time without an offset is read in the store's time zone.\n\n## Webhooks (callbacks and events)\nEvery webhook is a POST with these headers:\n\n```\nX-Hadir-Delivery: <uuid, the same on every retry>\nX-Hadir-Timestamp: <unix seconds>\nX-Hadir-Signature: sha256=<hex HMAC-SHA256(webhook_secret, \"{timestamp}.{body}\")>\n```\n\n- Answer with any 2xx within 10 seconds.\n- A failed delivery is retried after 1 m, 5 m, 30 m, 2 h and 6 h.\n- After 10 deliveries in a row fail every attempt, the webhook is switched off.\n\n## Versioning\nThis is v1 and it is frozen. New optional fields and new error codes may be added.\nNothing is renamed or removed within v1.\n",
+        "contact": {
+            "name": "Hadir Chat",
+            "url": "https://hadir.chat"
+        },
+        "license": {
+            "name": "MIT",
+            "identifier": "MIT"
+        }
+    },
+    "servers": [
+        {
+            "url": "https://app.hadir.chat/api/v1/hadir"
+        }
+    ],
+    "security": [
+        {
+            "bearer": []
+        }
+    ],
+    "tags": [
+        {
+            "name": "commerce"
+        },
+        {
+            "name": "messaging"
+        }
+    ],
+    "paths": {
+        "/commerce/ping": {
+            "post": {
+                "tags": [
+                    "commerce"
+                ],
+                "operationId": "commercePing",
+                "summary": "Check the key, the store and the clock",
+                "parameters": [
+                    {
+                        "$ref": "#/components/parameters/Timestamp"
+                    },
+                    {
+                        "$ref": "#/components/parameters/Signature"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "ok": {
+                                            "type": "boolean"
+                                        },
+                                        "server_time": {
+                                            "type": "string",
+                                            "format": "date-time"
+                                        },
+                                        "store": {
+                                            "type": "object",
+                                            "properties": {
+                                                "id": {
+                                                    "type": "integer"
+                                                },
+                                                "name": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        },
+                                        "key": {
+                                            "$ref": "#/components/schemas/KeyFacts"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "default": {
+                        "$ref": "#/components/responses/Error"
+                    }
+                }
+            }
+        },
+        "/commerce/statuses": {
+            "get": {
+                "tags": [
+                    "commerce"
+                ],
+                "operationId": "commerceStatuses",
+                "summary": "The unified statuses and the store's codes mapped to each",
+                "parameters": [
+                    {
+                        "$ref": "#/components/parameters/Timestamp"
+                    },
+                    {
+                        "$ref": "#/components/parameters/Signature"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "statuses": {
+                                            "type": "array",
+                                            "items": {
+                                                "type": "object",
+                                                "properties": {
+                                                    "status": {
+                                                        "$ref": "#/components/schemas/UnifiedStatus"
+                                                    },
+                                                    "label_ar": {
+                                                        "type": "string"
+                                                    },
+                                                    "label_en": {
+                                                        "type": "string"
+                                                    },
+                                                    "codes": {
+                                                        "type": "array",
+                                                        "items": {
+                                                            "type": "string"
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "default": {
+                        "$ref": "#/components/responses/Error"
+                    }
+                }
+            }
+        },
+        "/commerce/orders/{id}": {
+            "parameters": [
+                {
+                    "$ref": "#/components/parameters/RecordId"
+                }
+            ],
+            "get": {
+                "tags": [
+                    "commerce"
+                ],
+                "operationId": "getOrder",
+                "summary": "An order as Hadir keeps it",
+                "parameters": [
+                    {
+                        "$ref": "#/components/parameters/Timestamp"
+                    },
+                    {
+                        "$ref": "#/components/parameters/Signature"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "$ref": "#/components/responses/OrderAnswer"
+                    },
+                    "default": {
+                        "$ref": "#/components/responses/Error"
+                    }
+                }
+            },
+            "put": {
+                "tags": [
+                    "commerce"
+                ],
+                "operationId": "putOrder",
+                "summary": "Create or update an order",
+                "description": "- A new order becomes `order.created` in Hadir: notifications, the COD\n  question for `payment.method: cod`, automated campaigns and the order bar.\n- A change of status becomes `order.status.changed`.\n- A status code the store's map does not know is kept as `initial` and\n  returned in `warnings`.\n",
+                "parameters": [
+                    {
+                        "$ref": "#/components/parameters/Timestamp"
+                    },
+                    {
+                        "$ref": "#/components/parameters/Signature"
+                    },
+                    {
+                        "$ref": "#/components/parameters/IdempotencyKey"
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/OrderInput"
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "$ref": "#/components/responses/OrderAnswer"
+                    },
+                    "201": {
+                        "$ref": "#/components/responses/OrderAnswer"
+                    },
+                    "default": {
+                        "$ref": "#/components/responses/Error"
+                    }
+                }
+            }
+        },
+        "/commerce/orders/{id}/status": {
+            "parameters": [
+                {
+                    "$ref": "#/components/parameters/RecordId"
+                }
+            ],
+            "post": {
+                "tags": [
+                    "commerce"
+                ],
+                "operationId": "setOrderStatus",
+                "summary": "Change only the status of an order already sent",
+                "parameters": [
+                    {
+                        "$ref": "#/components/parameters/Timestamp"
+                    },
+                    {
+                        "$ref": "#/components/parameters/Signature"
+                    },
+                    {
+                        "$ref": "#/components/parameters/IdempotencyKey"
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "required": [
+                                    "status"
+                                ],
+                                "properties": {
+                                    "status": {
+                                        "type": "string",
+                                        "maxLength": 64,
+                                        "description": "The store's own code, or a unified status."
+                                    },
+                                    "note": {
+                                        "type": "string",
+                                        "maxLength": 2000
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "$ref": "#/components/responses/OrderAnswer"
+                    },
+                    "default": {
+                        "$ref": "#/components/responses/Error"
+                    }
+                }
+            }
+        },
+        "/commerce/carts/{id}": {
+            "parameters": [
+                {
+                    "$ref": "#/components/parameters/RecordId"
+                }
+            ],
+            "get": {
+                "tags": [
+                    "commerce"
+                ],
+                "operationId": "getCart",
+                "summary": "A cart as Hadir keeps it",
+                "parameters": [
+                    {
+                        "$ref": "#/components/parameters/Timestamp"
+                    },
+                    {
+                        "$ref": "#/components/parameters/Signature"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "$ref": "#/components/responses/CartAnswer"
+                    },
+                    "default": {
+                        "$ref": "#/components/responses/Error"
+                    }
+                }
+            },
+            "put": {
+                "tags": [
+                    "commerce"
+                ],
+                "operationId": "putCart",
+                "summary": "An abandoned cart, with the customer's consent to a reminder",
+                "description": "- A cart is kept only with `consent: true`; anything else returns `422 consent_required`.\n- The reminder is the workspace's own «السلة المتروكة» notification or automated campaign.\n- When the reminder falls due, Hadir reads the cart again and sends nothing\n  if it was recovered meanwhile.\n",
+                "parameters": [
+                    {
+                        "$ref": "#/components/parameters/Timestamp"
+                    },
+                    {
+                        "$ref": "#/components/parameters/Signature"
+                    },
+                    {
+                        "$ref": "#/components/parameters/IdempotencyKey"
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/CartInput"
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "$ref": "#/components/responses/CartAnswer"
+                    },
+                    "default": {
+                        "$ref": "#/components/responses/Error"
+                    }
+                }
+            }
+        },
+        "/commerce/carts/{id}/recovered": {
+            "parameters": [
+                {
+                    "$ref": "#/components/parameters/RecordId"
+                }
+            ],
+            "post": {
+                "tags": [
+                    "commerce"
+                ],
+                "operationId": "cartRecovered",
+                "summary": "The customer bought the cart; pending reminders are cancelled",
+                "parameters": [
+                    {
+                        "$ref": "#/components/parameters/Timestamp"
+                    },
+                    {
+                        "$ref": "#/components/parameters/Signature"
+                    },
+                    {
+                        "$ref": "#/components/parameters/IdempotencyKey"
+                    }
+                ],
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "order_id": {
+                                        "type": "string",
+                                        "maxLength": 128
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "$ref": "#/components/responses/CartAnswer"
+                    },
+                    "default": {
+                        "$ref": "#/components/responses/Error"
+                    }
+                }
+            }
+        },
+        "/commerce/customers/{id}": {
+            "parameters": [
+                {
+                    "$ref": "#/components/parameters/RecordId"
+                }
+            ],
+            "put": {
+                "tags": [
+                    "commerce"
+                ],
+                "operationId": "putCustomer",
+                "summary": "A customer, as a Hadir contact",
+                "description": "- Matched by E.164 phone, then by email.\n- An existing contact is never overwritten; only its empty fields are filled.\n- A contact the team keeps private holds that phone or email: the answer is\n  `{ id, contact_id: null }` and nothing about that contact is read or changed.\n",
+                "parameters": [
+                    {
+                        "$ref": "#/components/parameters/Timestamp"
+                    },
+                    {
+                        "$ref": "#/components/parameters/Signature"
+                    },
+                    {
+                        "$ref": "#/components/parameters/IdempotencyKey"
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/CustomerInput"
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "customer": {
+                                            "type": "object",
+                                            "properties": {
+                                                "id": {
+                                                    "type": "string"
+                                                },
+                                                "contact_id": {
+                                                    "type": [
+                                                        "integer",
+                                                        "null"
+                                                    ]
+                                                },
+                                                "name": {
+                                                    "type": [
+                                                        "string",
+                                                        "null"
+                                                    ]
+                                                },
+                                                "phone": {
+                                                    "type": [
+                                                        "string",
+                                                        "null"
+                                                    ]
+                                                },
+                                                "email": {
+                                                    "type": [
+                                                        "string",
+                                                        "null"
+                                                    ]
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "default": {
+                        "$ref": "#/components/responses/Error"
+                    }
+                }
+            }
+        },
+        "/commerce/products/{id}": {
+            "parameters": [
+                {
+                    "$ref": "#/components/parameters/RecordId"
+                }
+            ],
+            "put": {
+                "tags": [
+                    "commerce"
+                ],
+                "operationId": "putProduct",
+                "summary": "A product, for «حاضر AI» answers and back-in-stock reminders",
+                "parameters": [
+                    {
+                        "$ref": "#/components/parameters/Timestamp"
+                    },
+                    {
+                        "$ref": "#/components/parameters/Signature"
+                    },
+                    {
+                        "$ref": "#/components/parameters/IdempotencyKey"
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/ProductInput"
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "product": {
+                                            "$ref": "#/components/schemas/Product"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "default": {
+                        "$ref": "#/components/responses/Error"
+                    }
+                }
+            }
+        },
+        "/commerce/batch": {
+            "post": {
+                "tags": [
+                    "commerce"
+                ],
+                "operationId": "commerceBatch",
+                "summary": "Up to 100 writes in one request",
+                "description": "- Each operation runs on its own and in order; one failing does not undo the others.\n- Each result carries the status and body the single endpoint would have returned.\n- `path` is relative to `/commerce/`, e.g. `orders/1001`.\n",
+                "parameters": [
+                    {
+                        "$ref": "#/components/parameters/Timestamp"
+                    },
+                    {
+                        "$ref": "#/components/parameters/Signature"
+                    },
+                    {
+                        "$ref": "#/components/parameters/IdempotencyKey"
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "required": [
+                                    "operations"
+                                ],
+                                "properties": {
+                                    "operations": {
+                                        "type": "array",
+                                        "minItems": 1,
+                                        "maxItems": 100,
+                                        "items": {
+                                            "type": "object",
+                                            "required": [
+                                                "method",
+                                                "path"
+                                            ],
+                                            "properties": {
+                                                "method": {
+                                                    "type": "string",
+                                                    "enum": [
+                                                        "PUT",
+                                                        "POST"
+                                                    ]
+                                                },
+                                                "path": {
+                                                    "type": "string",
+                                                    "examples": [
+                                                        "orders/1001",
+                                                        "orders/1001/status",
+                                                        "carts/c-77"
+                                                    ]
+                                                },
+                                                "body": {
+                                                    "type": "object"
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "One result per operation",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "results": {
+                                            "type": "array",
+                                            "items": {
+                                                "type": "object",
+                                                "properties": {
+                                                    "index": {
+                                                        "type": "integer"
+                                                    },
+                                                    "status": {
+                                                        "type": "integer"
+                                                    },
+                                                    "body": {
+                                                        "type": "object"
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "default": {
+                        "$ref": "#/components/responses/Error"
+                    }
+                }
+            }
+        },
+        "/commerce/events": {
+            "get": {
+                "tags": [
+                    "commerce"
+                ],
+                "operationId": "commerceEvents",
+                "summary": "The store's last events and callbacks (the same list as «اختبار الربط»)",
+                "parameters": [
+                    {
+                        "$ref": "#/components/parameters/Timestamp"
+                    },
+                    {
+                        "$ref": "#/components/parameters/Signature"
+                    },
+                    {
+                        "name": "limit",
+                        "in": "query",
+                        "schema": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 50,
+                            "default": 50
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "events": {
+                                            "type": "array",
+                                            "items": {
+                                                "type": "object",
+                                                "properties": {
+                                                    "direction": {
+                                                        "type": "string",
+                                                        "enum": [
+                                                            "in",
+                                                            "out"
+                                                        ]
+                                                    },
+                                                    "event": {
+                                                        "type": "string"
+                                                    },
+                                                    "at": {
+                                                        "type": "string",
+                                                        "format": "date-time"
+                                                    },
+                                                    "state": {
+                                                        "type": "string"
+                                                    },
+                                                    "subject": {
+                                                        "type": "string"
+                                                    },
+                                                    "attempts": {
+                                                        "type": "integer"
+                                                    },
+                                                    "response_code": {
+                                                        "type": [
+                                                            "integer",
+                                                            "null"
+                                                        ]
+                                                    },
+                                                    "error": {
+                                                        "type": "object",
+                                                        "properties": {
+                                                            "code": {
+                                                                "type": "string"
+                                                            },
+                                                            "message": {
+                                                                "type": "string"
+                                                            }
+                                                        }
+                                                    },
+                                                    "warning": {
+                                                        "type": "object",
+                                                        "properties": {
+                                                            "code": {
+                                                                "type": "string"
+                                                            },
+                                                            "status": {
+                                                                "type": "string"
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        "callback": {
+                                            "type": "object",
+                                            "properties": {
+                                                "configured": {
+                                                    "type": "boolean"
+                                                },
+                                                "url": {
+                                                    "type": "string"
+                                                },
+                                                "events": {
+                                                    "type": "array",
+                                                    "items": {
+                                                        "type": "string"
+                                                    }
+                                                },
+                                                "disabled": {
+                                                    "type": "boolean"
+                                                },
+                                                "failures": {
+                                                    "type": "integer"
+                                                }
+                                            }
+                                        },
+                                        "unmapped_statuses": {
+                                            "type": "array",
+                                            "items": {
+                                                "type": "string"
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "default": {
+                        "$ref": "#/components/responses/Error"
+                    }
+                }
+            }
+        },
+        "/messaging/ping": {
+            "post": {
+                "tags": [
+                    "messaging"
+                ],
+                "operationId": "messagingPing",
+                "summary": "Check the key, the workspace and the clock",
+                "parameters": [
+                    {
+                        "$ref": "#/components/parameters/Timestamp"
+                    },
+                    {
+                        "$ref": "#/components/parameters/Signature"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "ok": {
+                                            "type": "boolean"
+                                        },
+                                        "server_time": {
+                                            "type": "string",
+                                            "format": "date-time"
+                                        },
+                                        "account": {
+                                            "type": "object",
+                                            "properties": {
+                                                "id": {
+                                                    "type": "integer"
+                                                },
+                                                "name": {
+                                                    "type": "string"
+                                                }
+                                            }
+                                        },
+                                        "key": {
+                                            "$ref": "#/components/schemas/KeyFacts"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "default": {
+                        "$ref": "#/components/responses/Error"
+                    }
+                }
+            }
+        },
+        "/messaging/messages": {
+            "post": {
+                "tags": [
+                    "messaging"
+                ],
+                "operationId": "sendMessage",
+                "summary": "Send a message or a WhatsApp template",
+                "description": "- Send to a conversation (`conversation_id`), or to a number on a WhatsApp\n  inbox (`inbox_id` + `to`).\n- Free `text` is sent only while the conversation's reply window is open\n  (24 hours on WhatsApp). Outside it the answer is `422 outside_window`;\n  send a `template` instead.\n- A number that sent STOP to the inbox is refused with `422 opted_out`.\n- A template is business-initiated and takes the WhatsApp number's limits\n  (the same as «واتساب للمطوّرين», one counter per number): none from a\n  paused number (`409 number_paused`), and at most the number's daily\n  template cap (`429 template_daily_cap`, `details.cap`, with\n  `Retry-After` and `details.retry_after_seconds` until midnight UTC).\n",
+                "parameters": [
+                    {
+                        "$ref": "#/components/parameters/Timestamp"
+                    },
+                    {
+                        "$ref": "#/components/parameters/Signature"
+                    },
+                    {
+                        "$ref": "#/components/parameters/IdempotencyKey"
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "conversation_id": {
+                                        "type": "integer"
+                                    },
+                                    "inbox_id": {
+                                        "type": "integer"
+                                    },
+                                    "to": {
+                                        "type": "string",
+                                        "description": "E.164 phone, with inbox_id."
+                                    },
+                                    "text": {
+                                        "type": "string",
+                                        "maxLength": 4096
+                                    },
+                                    "template": {
+                                        "type": "object",
+                                        "required": [
+                                            "name",
+                                            "language"
+                                        ],
+                                        "properties": {
+                                            "name": {
+                                                "type": "string"
+                                            },
+                                            "language": {
+                                                "type": "string",
+                                                "examples": [
+                                                    "ar",
+                                                    "en_US"
+                                                ]
+                                            },
+                                            "category": {
+                                                "type": "string"
+                                            },
+                                            "processed_params": {
+                                                "type": "object"
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "201": {
+                        "description": "Created",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "message": {
+                                            "$ref": "#/components/schemas/Message"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "default": {
+                        "$ref": "#/components/responses/Error"
+                    }
+                }
+            }
+        },
+        "/messaging/contacts": {
+            "post": {
+                "tags": [
+                    "messaging"
+                ],
+                "operationId": "upsertContact",
+                "summary": "Create a contact, or update the one with the same phone, email or identifier",
+                "parameters": [
+                    {
+                        "$ref": "#/components/parameters/Timestamp"
+                    },
+                    {
+                        "$ref": "#/components/parameters/Signature"
+                    },
+                    {
+                        "$ref": "#/components/parameters/IdempotencyKey"
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/ContactInput"
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "$ref": "#/components/responses/ContactAnswer"
+                    },
+                    "201": {
+                        "$ref": "#/components/responses/ContactAnswer"
+                    },
+                    "default": {
+                        "$ref": "#/components/responses/Error"
+                    }
+                }
+            }
+        },
+        "/messaging/contacts/{id}": {
+            "parameters": [
+                {
+                    "name": "id",
+                    "in": "path",
+                    "required": true,
+                    "schema": {
+                        "type": "integer"
+                    }
+                }
+            ],
+            "patch": {
+                "tags": [
+                    "messaging"
+                ],
+                "operationId": "updateContact",
+                "summary": "Update a contact",
+                "parameters": [
+                    {
+                        "$ref": "#/components/parameters/Timestamp"
+                    },
+                    {
+                        "$ref": "#/components/parameters/Signature"
+                    },
+                    {
+                        "$ref": "#/components/parameters/IdempotencyKey"
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/ContactInput"
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "$ref": "#/components/responses/ContactAnswer"
+                    },
+                    "default": {
+                        "$ref": "#/components/responses/Error"
+                    }
+                }
+            }
+        },
+        "/messaging/conversations/{id}/labels": {
+            "parameters": [
+                {
+                    "$ref": "#/components/parameters/ConversationId"
+                }
+            ],
+            "post": {
+                "tags": [
+                    "messaging"
+                ],
+                "operationId": "conversationLabels",
+                "summary": "Add or remove labels (labels must exist in the workspace)",
+                "parameters": [
+                    {
+                        "$ref": "#/components/parameters/Timestamp"
+                    },
+                    {
+                        "$ref": "#/components/parameters/Signature"
+                    },
+                    {
+                        "$ref": "#/components/parameters/IdempotencyKey"
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "add": {
+                                        "type": "array",
+                                        "maxItems": 20,
+                                        "items": {
+                                            "type": "string"
+                                        }
+                                    },
+                                    "remove": {
+                                        "type": "array",
+                                        "items": {
+                                            "type": "string"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "$ref": "#/components/responses/ConversationAnswer"
+                    },
+                    "default": {
+                        "$ref": "#/components/responses/Error"
+                    }
+                }
+            }
+        },
+        "/messaging/conversations/{id}/assignment": {
+            "parameters": [
+                {
+                    "$ref": "#/components/parameters/ConversationId"
+                }
+            ],
+            "post": {
+                "tags": [
+                    "messaging"
+                ],
+                "operationId": "assignConversation",
+                "summary": "Assign to an agent of the inbox and/or a team (null unassigns)",
+                "parameters": [
+                    {
+                        "$ref": "#/components/parameters/Timestamp"
+                    },
+                    {
+                        "$ref": "#/components/parameters/Signature"
+                    },
+                    {
+                        "$ref": "#/components/parameters/IdempotencyKey"
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "assignee_id": {
+                                        "type": [
+                                            "integer",
+                                            "null"
+                                        ]
+                                    },
+                                    "team_id": {
+                                        "type": [
+                                            "integer",
+                                            "null"
+                                        ]
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "$ref": "#/components/responses/ConversationAnswer"
+                    },
+                    "default": {
+                        "$ref": "#/components/responses/Error"
+                    }
+                }
+            }
+        },
+        "/messaging/deals": {
+            "post": {
+                "tags": [
+                    "messaging"
+                ],
+                "operationId": "createDeal",
+                "summary": "Create a deal",
+                "parameters": [
+                    {
+                        "$ref": "#/components/parameters/Timestamp"
+                    },
+                    {
+                        "$ref": "#/components/parameters/Signature"
+                    },
+                    {
+                        "$ref": "#/components/parameters/IdempotencyKey"
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "required": [
+                                    "title",
+                                    "contact_id"
+                                ],
+                                "properties": {
+                                    "title": {
+                                        "type": "string",
+                                        "maxLength": 255
+                                    },
+                                    "contact_id": {
+                                        "type": "integer"
+                                    },
+                                    "pipeline_id": {
+                                        "type": "integer"
+                                    },
+                                    "stage_id": {
+                                        "type": "integer"
+                                    },
+                                    "value_minor": {
+                                        "type": "integer",
+                                        "minimum": 0,
+                                        "description": "The amount in the currency's minor unit (halalas, piasters)."
+                                    },
+                                    "currency": {
+                                        "type": "string",
+                                        "minLength": 3,
+                                        "maxLength": 3
+                                    },
+                                    "owner_id": {
+                                        "type": "integer"
+                                    },
+                                    "conversation_id": {
+                                        "type": "integer"
+                                    },
+                                    "description": {
+                                        "type": "string",
+                                        "maxLength": 10000
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "201": {
+                        "description": "Created",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "deal": {
+                                            "$ref": "#/components/schemas/Deal"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "default": {
+                        "$ref": "#/components/responses/Error"
+                    }
+                }
+            }
+        },
+        "/messaging/tasks": {
+            "post": {
+                "tags": [
+                    "messaging"
+                ],
+                "operationId": "createTask",
+                "summary": "Create a task",
+                "parameters": [
+                    {
+                        "$ref": "#/components/parameters/Timestamp"
+                    },
+                    {
+                        "$ref": "#/components/parameters/Signature"
+                    },
+                    {
+                        "$ref": "#/components/parameters/IdempotencyKey"
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "required": [
+                                    "title"
+                                ],
+                                "properties": {
+                                    "title": {
+                                        "type": "string",
+                                        "maxLength": 255
+                                    },
+                                    "note": {
+                                        "type": "string",
+                                        "maxLength": 10000
+                                    },
+                                    "due_at": {
+                                        "type": "string",
+                                        "format": "date-time"
+                                    },
+                                    "contact_id": {
+                                        "type": "integer"
+                                    },
+                                    "conversation_id": {
+                                        "type": "integer"
+                                    },
+                                    "deal_id": {
+                                        "type": "integer"
+                                    },
+                                    "assignee_id": {
+                                        "type": "integer"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "201": {
+                        "description": "Created",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "task": {
+                                            "$ref": "#/components/schemas/Task"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "default": {
+                        "$ref": "#/components/responses/Error"
+                    }
+                }
+            }
+        },
+        "/messaging/appointments": {
+            "post": {
+                "tags": [
+                    "messaging"
+                ],
+                "operationId": "createAppointment",
+                "summary": "Book an appointment (409 conflict when the slot is taken)",
+                "parameters": [
+                    {
+                        "$ref": "#/components/parameters/Timestamp"
+                    },
+                    {
+                        "$ref": "#/components/parameters/Signature"
+                    },
+                    {
+                        "$ref": "#/components/parameters/IdempotencyKey"
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "required": [
+                                    "appointment_type_id",
+                                    "contact_id",
+                                    "starts_at"
+                                ],
+                                "properties": {
+                                    "appointment_type_id": {
+                                        "type": "integer"
+                                    },
+                                    "contact_id": {
+                                        "type": "integer"
+                                    },
+                                    "starts_at": {
+                                        "type": "string",
+                                        "format": "date-time"
+                                    },
+                                    "agent_id": {
+                                        "type": "integer"
+                                    },
+                                    "conversation_id": {
+                                        "type": "integer"
+                                    },
+                                    "notes": {
+                                        "type": "string",
+                                        "maxLength": 2000
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "201": {
+                        "description": "Created",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "appointment": {
+                                            "$ref": "#/components/schemas/Appointment"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "default": {
+                        "$ref": "#/components/responses/Error"
+                    }
+                }
+            }
+        },
+        "/messaging/inboxes": {
+            "get": {
+                "tags": [
+                    "messaging"
+                ],
+                "operationId": "listInboxes",
+                "summary": "The workspace's inboxes, for pickers",
+                "parameters": [
+                    {
+                        "$ref": "#/components/parameters/Timestamp"
+                    },
+                    {
+                        "$ref": "#/components/parameters/Signature"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "$ref": "#/components/responses/PickerList"
+                    },
+                    "default": {
+                        "$ref": "#/components/responses/Error"
+                    }
+                }
+            }
+        },
+        "/messaging/labels": {
+            "get": {
+                "tags": [
+                    "messaging"
+                ],
+                "operationId": "listLabels",
+                "summary": "The workspace's labels, for pickers",
+                "parameters": [
+                    {
+                        "$ref": "#/components/parameters/Timestamp"
+                    },
+                    {
+                        "$ref": "#/components/parameters/Signature"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "$ref": "#/components/responses/PickerList"
+                    },
+                    "default": {
+                        "$ref": "#/components/responses/Error"
+                    }
+                }
+            }
+        },
+        "/messaging/agents": {
+            "get": {
+                "tags": [
+                    "messaging"
+                ],
+                "operationId": "listAgents",
+                "summary": "The workspace's agents, for pickers",
+                "parameters": [
+                    {
+                        "$ref": "#/components/parameters/Timestamp"
+                    },
+                    {
+                        "$ref": "#/components/parameters/Signature"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "$ref": "#/components/responses/PickerList"
+                    },
+                    "default": {
+                        "$ref": "#/components/responses/Error"
+                    }
+                }
+            }
+        },
+        "/messaging/teams": {
+            "get": {
+                "tags": [
+                    "messaging"
+                ],
+                "operationId": "listTeams",
+                "summary": "The workspace's teams, for pickers",
+                "parameters": [
+                    {
+                        "$ref": "#/components/parameters/Timestamp"
+                    },
+                    {
+                        "$ref": "#/components/parameters/Signature"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "$ref": "#/components/responses/PickerList"
+                    },
+                    "default": {
+                        "$ref": "#/components/responses/Error"
+                    }
+                }
+            }
+        },
+        "/messaging/webhooks": {
+            "get": {
+                "tags": [
+                    "messaging"
+                ],
+                "operationId": "listWebhooks",
+                "summary": "The workspace's v1 event subscriptions",
+                "parameters": [
+                    {
+                        "$ref": "#/components/parameters/Timestamp"
+                    },
+                    {
+                        "$ref": "#/components/parameters/Signature"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "webhooks": {
+                                            "type": "array",
+                                            "items": {
+                                                "$ref": "#/components/schemas/Webhook"
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "default": {
+                        "$ref": "#/components/responses/Error"
+                    }
+                }
+            },
+            "post": {
+                "tags": [
+                    "messaging"
+                ],
+                "operationId": "subscribeWebhook",
+                "summary": "Subscribe an HTTPS URL to v1 events (REST hooks); the secret is returned once",
+                "parameters": [
+                    {
+                        "$ref": "#/components/parameters/Timestamp"
+                    },
+                    {
+                        "$ref": "#/components/parameters/Signature"
+                    },
+                    {
+                        "$ref": "#/components/parameters/IdempotencyKey"
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "required": [
+                                    "url",
+                                    "events"
+                                ],
+                                "properties": {
+                                    "url": {
+                                        "type": "string",
+                                        "format": "uri",
+                                        "description": "HTTPS only."
+                                    },
+                                    "name": {
+                                        "type": "string",
+                                        "maxLength": 80
+                                    },
+                                    "events": {
+                                        "type": "array",
+                                        "minItems": 1,
+                                        "items": {
+                                            "$ref": "#/components/schemas/EventName"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "201": {
+                        "description": "Created",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "webhook": {
+                                            "$ref": "#/components/schemas/Webhook"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "default": {
+                        "$ref": "#/components/responses/Error"
+                    }
+                }
+            }
+        },
+        "/messaging/webhooks/{id}": {
+            "parameters": [
+                {
+                    "name": "id",
+                    "in": "path",
+                    "required": true,
+                    "schema": {
+                        "type": "integer"
+                    }
+                }
+            ],
+            "delete": {
+                "tags": [
+                    "messaging"
+                ],
+                "operationId": "unsubscribeWebhook",
+                "summary": "Remove a subscription",
+                "parameters": [
+                    {
+                        "$ref": "#/components/parameters/Timestamp"
+                    },
+                    {
+                        "$ref": "#/components/parameters/Signature"
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "Removed"
+                    },
+                    "default": {
+                        "$ref": "#/components/responses/Error"
+                    }
+                }
+            }
+        }
+    },
+    "webhooks": {
+        "order.status_change_requested": {
+            "post": {
+                "summary": "(commerce callback) An agent changed an order's status in Hadir",
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/CallbackOrderStatus"
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "Received"
+                    }
+                }
+            }
+        },
+        "order.cod_confirmed": {
+            "post": {
+                "summary": "(commerce callback) The customer confirmed a COD order",
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/CallbackOrderStatus"
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "Received"
+                    }
+                }
+            }
+        },
+        "order.cod_cancelled": {
+            "post": {
+                "summary": "(commerce callback) The customer cancelled a COD order, or did not answer and the rule cancels then",
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/CallbackOrderStatus"
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "Received"
+                    }
+                }
+            }
+        },
+        "order.note_added": {
+            "post": {
+                "summary": "(commerce callback) An agent added a note to an order",
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/CallbackNote"
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "Received"
+                    }
+                }
+            }
+        },
+        "cart.recovery_sent": {
+            "post": {
+                "summary": "(commerce callback) A cart reminder was sent to the customer",
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/CallbackRecoverySent"
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "Received"
+                    }
+                }
+            }
+        },
+        "conversation.created": {
+            "post": {
+                "summary": "(event) A conversation was created",
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/EventConversation"
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "Received"
+                    }
+                }
+            }
+        },
+        "conversation.resolved": {
+            "post": {
+                "summary": "(event) A conversation was resolved",
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/EventConversation"
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "Received"
+                    }
+                }
+            }
+        },
+        "contact.created": {
+            "post": {
+                "summary": "(event) A contact was created",
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/EventContact"
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "Received"
+                    }
+                }
+            }
+        },
+        "csat.submitted": {
+            "post": {
+                "summary": "(event) A customer rated a conversation",
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/EventCsat"
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "Received"
+                    }
+                }
+            }
+        },
+        "deal.stage_changed": {
+            "post": {
+                "summary": "(event) A deal moved to another stage",
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/EventDealStage"
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "Received"
+                    }
+                }
+            }
+        },
+        "order.created": {
+            "post": {
+                "summary": "(event) A new order on any connected store (Salla, Zid, Tjar, WooCommerce, EasyOrders, API)",
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/EventStoreOrder"
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "Received"
+                    }
+                }
+            }
+        },
+        "order.status_changed": {
+            "post": {
+                "summary": "(event) An order's status changed on any connected store",
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/EventStoreOrder"
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "Received"
+                    }
+                }
+            }
+        }
+    },
+    "components": {
+        "securitySchemes": {
+            "bearer": {
+                "type": "http",
+                "scheme": "bearer",
+                "description": "A Hadir API key (`hdr_…`) with the scope `commerce` or `messaging`. Requests are also signed (see the description)."
+            }
+        },
+        "parameters": {
+            "Timestamp": {
+                "name": "X-Hadir-Timestamp",
+                "in": "header",
+                "required": true,
+                "schema": {
+                    "type": "string",
+                    "pattern": "^\\d{9,11}$"
+                }
+            },
+            "Signature": {
+                "name": "X-Hadir-Signature",
+                "in": "header",
+                "required": true,
+                "schema": {
+                    "type": "string",
+                    "pattern": "^sha256=[0-9a-f]{64}$"
+                }
+            },
+            "IdempotencyKey": {
+                "name": "Idempotency-Key",
+                "in": "header",
+                "required": false,
+                "schema": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9_-]{8,100}$"
+                }
+            },
+            "RecordId": {
+                "name": "id",
+                "in": "path",
+                "required": true,
+                "description": "Your own id for the record.",
+                "schema": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
+                }
+            },
+            "ConversationId": {
+                "name": "id",
+                "in": "path",
+                "required": true,
+                "description": "The conversation's number in Hadir (as shown in the dashboard).",
+                "schema": {
+                    "type": "integer"
+                }
+            }
+        },
+        "responses": {
+            "Error": {
+                "description": "A refusal",
+                "content": {
+                    "application/json": {
+                        "schema": {
+                            "$ref": "#/components/schemas/Error"
+                        }
+                    }
+                }
+            },
+            "OrderAnswer": {
+                "description": "The order",
+                "content": {
+                    "application/json": {
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "order": {
+                                    "$ref": "#/components/schemas/Order"
+                                },
+                                "warnings": {
+                                    "type": "array",
+                                    "items": {
+                                        "type": "object",
+                                        "properties": {
+                                            "code": {
+                                                "type": "string",
+                                                "enum": [
+                                                    "status_unmapped"
+                                                ]
+                                            },
+                                            "status": {
+                                                "type": "string"
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            "CartAnswer": {
+                "description": "The cart",
+                "content": {
+                    "application/json": {
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "cart": {
+                                    "$ref": "#/components/schemas/Cart"
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            "ContactAnswer": {
+                "description": "The contact",
+                "content": {
+                    "application/json": {
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "contact": {
+                                    "$ref": "#/components/schemas/Contact"
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            "ConversationAnswer": {
+                "description": "The conversation",
+                "content": {
+                    "application/json": {
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "conversation": {
+                                    "$ref": "#/components/schemas/Conversation"
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            "PickerList": {
+                "description": "id and name or title per row",
+                "content": {
+                    "application/json": {
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "array",
+                                "items": {
+                                    "type": "object",
+                                    "properties": {
+                                        "id": {
+                                            "type": "integer"
+                                        },
+                                        "name": {
+                                            "type": "string"
+                                        },
+                                        "title": {
+                                            "type": "string"
+                                        },
+                                        "channel": {
+                                            "type": "string"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "schemas": {
+            "Error": {
+                "type": "object",
+                "required": [
+                    "error"
+                ],
+                "properties": {
+                    "error": {
+                        "type": "object",
+                        "required": [
+                            "code",
+                            "message"
+                        ],
+                        "properties": {
+                            "code": {
+                                "type": "string",
+                                "enum": [
+                                    "unauthorized",
+                                    "signature_missing",
+                                    "signature_invalid",
+                                    "timestamp_skew",
+                                    "replayed",
+                                    "scope",
+                                    "feature_not_in_plan",
+                                    "store_unavailable",
+                                    "not_found",
+                                    "invalid_json",
+                                    "invalid_request",
+                                    "validation_failed",
+                                    "idempotency_key_invalid",
+                                    "idempotency_mismatch",
+                                    "idempotency_in_progress",
+                                    "consent_required",
+                                    "outside_window",
+                                    "opted_out",
+                                    "number_paused",
+                                    "template_daily_cap",
+                                    "batch_too_large",
+                                    "conflict",
+                                    "rate_limited",
+                                    "internal"
+                                ]
+                            },
+                            "message": {
+                                "type": "string",
+                                "description": "In the caller's language (Accept-Language en, else the workspace's)."
+                            },
+                            "message_ar": {
+                                "type": "string"
+                            },
+                            "message_en": {
+                                "type": "string"
+                            },
+                            "details": {
+                                "type": "object",
+                                "description": "For validation_failed: field → reason (invalid, required, …)."
+                            }
+                        }
+                    }
+                }
+            },
+            "KeyFacts": {
+                "type": "object",
+                "properties": {
+                    "prefix": {
+                        "type": "string",
+                        "examples": [
+                            "hdr_ab12cd34ef_…"
+                        ]
+                    },
+                    "scopes": {
+                        "type": "array",
+                        "items": {
+                            "type": "string",
+                            "enum": [
+                                "commerce",
+                                "messaging"
+                            ]
+                        }
+                    }
+                }
+            },
+            "UnifiedStatus": {
+                "type": "string",
+                "enum": [
+                    "initial",
+                    "confirmed",
+                    "shipped",
+                    "with_courier",
+                    "delivered",
+                    "cancelled",
+                    "returned",
+                    "closed"
+                ]
+            },
+            "Money": {
+                "type": [
+                    "string",
+                    "number"
+                ],
+                "description": "A decimal amount ≥ 0, e.g. \"120.50\"."
+            },
+            "OrderInput": {
+                "type": "object",
+                "properties": {
+                    "number": {
+                        "type": "string",
+                        "maxLength": 64,
+                        "description": "The number the customer sees. Defaults to the id."
+                    },
+                    "status": {
+                        "type": "string",
+                        "maxLength": 64,
+                        "description": "Your own status code (mapped in the store's settings) or a unified status."
+                    },
+                    "placed_at": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "currency": {
+                        "type": "string",
+                        "minLength": 3,
+                        "maxLength": 3,
+                        "description": "Defaults to the store's currency."
+                    },
+                    "totals": {
+                        "type": "object",
+                        "properties": {
+                            "items": {
+                                "$ref": "#/components/schemas/Money"
+                            },
+                            "shipping": {
+                                "$ref": "#/components/schemas/Money"
+                            },
+                            "total": {
+                                "$ref": "#/components/schemas/Money"
+                            }
+                        }
+                    },
+                    "payment": {
+                        "type": "object",
+                        "properties": {
+                            "method": {
+                                "type": "string",
+                                "maxLength": 64,
+                                "description": "\"cod\" runs the COD confirmation («تأكيد الطلبات») when it is on."
+                            },
+                            "status": {
+                                "type": "string",
+                                "enum": [
+                                    "paid",
+                                    "unpaid",
+                                    "partially_paid",
+                                    "refunded"
+                                ]
+                            }
+                        }
+                    },
+                    "customer": {
+                        "$ref": "#/components/schemas/CustomerInput"
+                    },
+                    "shipping": {
+                        "type": "object",
+                        "properties": {
+                            "address": {
+                                "type": "string",
+                                "maxLength": 1000
+                            },
+                            "city": {
+                                "type": "string",
+                                "maxLength": 128
+                            },
+                            "tracking_number": {
+                                "type": "string",
+                                "maxLength": 128
+                            },
+                            "tracking_url": {
+                                "type": "string",
+                                "format": "uri"
+                            },
+                            "carrier": {
+                                "type": "string",
+                                "maxLength": 128
+                            }
+                        }
+                    },
+                    "items": {
+                        "type": "array",
+                        "maxItems": 100,
+                        "items": {
+                            "type": "object",
+                            "required": [
+                                "name"
+                            ],
+                            "properties": {
+                                "id": {
+                                    "type": "string"
+                                },
+                                "product_id": {
+                                    "type": "string"
+                                },
+                                "name": {
+                                    "type": "string",
+                                    "maxLength": 255
+                                },
+                                "variant": {
+                                    "type": "string"
+                                },
+                                "sku": {
+                                    "type": "string"
+                                },
+                                "quantity": {
+                                    "type": "integer",
+                                    "minimum": 0,
+                                    "default": 1
+                                },
+                                "price": {
+                                    "$ref": "#/components/schemas/Money"
+                                },
+                                "kind": {
+                                    "type": "string",
+                                    "enum": [
+                                        "physical",
+                                        "digital"
+                                    ],
+                                    "default": "physical"
+                                }
+                            }
+                        }
+                    },
+                    "url": {
+                        "type": "string",
+                        "format": "uri",
+                        "description": "The customer's own order page (HTTPS)."
+                    },
+                    "note": {
+                        "type": "string",
+                        "maxLength": 2000
+                    }
+                }
+            },
+            "Order": {
+                "type": "object",
+                "properties": {
+                    "id": {
+                        "type": "string"
+                    },
+                    "number": {
+                        "type": "string"
+                    },
+                    "status": {
+                        "$ref": "#/components/schemas/UnifiedStatus"
+                    },
+                    "external_status": {
+                        "type": "string"
+                    },
+                    "placed_at": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "currency": {
+                        "type": "string"
+                    },
+                    "totals": {
+                        "type": "object",
+                        "properties": {
+                            "items": {
+                                "type": [
+                                    "string",
+                                    "null"
+                                ]
+                            },
+                            "shipping": {
+                                "type": [
+                                    "string",
+                                    "null"
+                                ]
+                            },
+                            "total": {
+                                "type": [
+                                    "string",
+                                    "null"
+                                ]
+                            }
+                        }
+                    },
+                    "payment": {
+                        "type": "object",
+                        "properties": {
+                            "method": {
+                                "type": [
+                                    "string",
+                                    "null"
+                                ]
+                            }
+                        }
+                    },
+                    "customer": {
+                        "type": "object",
+                        "properties": {
+                            "name": {
+                                "type": [
+                                    "string",
+                                    "null"
+                                ]
+                            },
+                            "phone": {
+                                "type": [
+                                    "string",
+                                    "null"
+                                ]
+                            },
+                            "email": {
+                                "type": [
+                                    "string",
+                                    "null"
+                                ]
+                            }
+                        }
+                    },
+                    "shipping": {
+                        "type": "object",
+                        "properties": {
+                            "address": {
+                                "type": [
+                                    "string",
+                                    "null"
+                                ]
+                            },
+                            "city": {
+                                "type": [
+                                    "string",
+                                    "null"
+                                ]
+                            }
+                        }
+                    },
+                    "items": {
+                        "type": "array",
+                        "items": {
+                            "type": "object"
+                        }
+                    },
+                    "url": {
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    },
+                    "contact_id": {
+                        "type": [
+                            "integer",
+                            "null"
+                        ]
+                    },
+                    "updated_at": {
+                        "type": "string",
+                        "format": "date-time"
+                    }
+                }
+            },
+            "CartInput": {
+                "type": "object",
+                "required": [
+                    "consent"
+                ],
+                "properties": {
+                    "consent": {
+                        "type": "boolean",
+                        "const": true,
+                        "description": "The customer agreed to be reminded."
+                    },
+                    "customer": {
+                        "$ref": "#/components/schemas/CustomerInput"
+                    },
+                    "total": {
+                        "$ref": "#/components/schemas/Money"
+                    },
+                    "currency": {
+                        "type": "string",
+                        "minLength": 3,
+                        "maxLength": 3
+                    },
+                    "checkout_url": {
+                        "type": "string",
+                        "format": "uri"
+                    },
+                    "abandoned_at": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "items": {
+                        "type": "array",
+                        "maxItems": 50,
+                        "items": {
+                            "type": "object",
+                            "required": [
+                                "name"
+                            ],
+                            "properties": {
+                                "name": {
+                                    "type": "string"
+                                },
+                                "quantity": {
+                                    "type": "integer"
+                                },
+                                "total": {
+                                    "$ref": "#/components/schemas/Money"
+                                },
+                                "image_url": {
+                                    "type": "string",
+                                    "format": "uri"
+                                },
+                                "product_id": {
+                                    "type": "string"
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            "Cart": {
+                "type": "object",
+                "properties": {
+                    "id": {
+                        "type": "string"
+                    },
+                    "status": {
+                        "type": "string",
+                        "enum": [
+                            "abandoned",
+                            "recovered",
+                            "cancelled"
+                        ]
+                    },
+                    "total": {
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    },
+                    "currency": {
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    },
+                    "checkout_url": {
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    },
+                    "items": {
+                        "type": "array",
+                        "items": {
+                            "type": "object"
+                        }
+                    },
+                    "customer": {
+                        "type": "object",
+                        "properties": {
+                            "name": {
+                                "type": [
+                                    "string",
+                                    "null"
+                                ]
+                            },
+                            "phone": {
+                                "type": [
+                                    "string",
+                                    "null"
+                                ]
+                            },
+                            "email": {
+                                "type": [
+                                    "string",
+                                    "null"
+                                ]
+                            }
+                        }
+                    },
+                    "abandoned_at": {
+                        "type": [
+                            "string",
+                            "null"
+                        ],
+                        "format": "date-time"
+                    },
+                    "recovered_at": {
+                        "type": [
+                            "string",
+                            "null"
+                        ],
+                        "format": "date-time"
+                    },
+                    "order_id": {
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    },
+                    "contact_id": {
+                        "type": [
+                            "integer",
+                            "null"
+                        ]
+                    }
+                }
+            },
+            "CustomerInput": {
+                "type": "object",
+                "description": "At least a phone or an email.",
+                "properties": {
+                    "id": {
+                        "type": "string",
+                        "maxLength": 128
+                    },
+                    "name": {
+                        "type": "string",
+                        "maxLength": 255
+                    },
+                    "phone": {
+                        "type": "string",
+                        "description": "E.164; a national number is read in the store's country."
+                    },
+                    "email": {
+                        "type": "string",
+                        "format": "email"
+                    }
+                }
+            },
+            "ProductInput": {
+                "type": "object",
+                "required": [
+                    "name"
+                ],
+                "properties": {
+                    "name": {
+                        "type": "string",
+                        "maxLength": 255
+                    },
+                    "name_en": {
+                        "type": "string",
+                        "maxLength": 255
+                    },
+                    "price": {
+                        "$ref": "#/components/schemas/Money"
+                    },
+                    "sale_price": {
+                        "$ref": "#/components/schemas/Money"
+                    },
+                    "currency": {
+                        "type": "string",
+                        "minLength": 3,
+                        "maxLength": 3
+                    },
+                    "in_stock": {
+                        "type": "boolean"
+                    },
+                    "stock_quantity": {
+                        "type": "integer",
+                        "description": "Omit for unlimited stock."
+                    },
+                    "url": {
+                        "type": "string",
+                        "format": "uri"
+                    },
+                    "image_url": {
+                        "type": "string",
+                        "format": "uri"
+                    },
+                    "sku": {
+                        "type": "string",
+                        "maxLength": 128
+                    },
+                    "published": {
+                        "type": "boolean",
+                        "default": true
+                    }
+                }
+            },
+            "Product": {
+                "allOf": [
+                    {
+                        "$ref": "#/components/schemas/ProductInput"
+                    },
+                    {
+                        "type": "object",
+                        "properties": {
+                            "id": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                ]
+            },
+            "ContactInput": {
+                "type": "object",
+                "properties": {
+                    "name": {
+                        "type": "string",
+                        "maxLength": 255
+                    },
+                    "phone": {
+                        "type": "string",
+                        "description": "E.164 (with the country code)."
+                    },
+                    "email": {
+                        "type": "string",
+                        "format": "email"
+                    },
+                    "identifier": {
+                        "type": "string",
+                        "maxLength": 128,
+                        "description": "Your own id for the contact."
+                    },
+                    "custom_attributes": {
+                        "type": "object"
+                    }
+                }
+            },
+            "Contact": {
+                "type": "object",
+                "properties": {
+                    "id": {
+                        "type": "integer"
+                    },
+                    "name": {
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    },
+                    "phone": {
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    },
+                    "email": {
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    },
+                    "identifier": {
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    },
+                    "created_at": {
+                        "type": "string",
+                        "format": "date-time"
+                    }
+                }
+            },
+            "Conversation": {
+                "type": "object",
+                "properties": {
+                    "id": {
+                        "type": "integer",
+                        "description": "The conversation's number in Hadir."
+                    },
+                    "inbox_id": {
+                        "type": "integer"
+                    },
+                    "channel": {
+                        "type": "string",
+                        "examples": [
+                            "whatsapp",
+                            "instagram",
+                            "facebook_page",
+                            "telegram",
+                            "web_widget",
+                            "email"
+                        ]
+                    },
+                    "status": {
+                        "type": "string",
+                        "enum": [
+                            "open",
+                            "resolved",
+                            "pending",
+                            "snoozed"
+                        ]
+                    },
+                    "contact_id": {
+                        "type": "integer"
+                    },
+                    "assignee_id": {
+                        "type": [
+                            "integer",
+                            "null"
+                        ]
+                    },
+                    "team_id": {
+                        "type": [
+                            "integer",
+                            "null"
+                        ]
+                    },
+                    "labels": {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    "created_at": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "last_activity_at": {
+                        "type": "string",
+                        "format": "date-time"
+                    }
+                }
+            },
+            "Message": {
+                "type": "object",
+                "properties": {
+                    "id": {
+                        "type": "integer"
+                    },
+                    "conversation_id": {
+                        "type": "integer"
+                    },
+                    "type": {
+                        "type": "string",
+                        "enum": [
+                            "outgoing",
+                            "template"
+                        ]
+                    },
+                    "status": {
+                        "type": "string"
+                    },
+                    "created_at": {
+                        "type": "string",
+                        "format": "date-time"
+                    }
+                }
+            },
+            "Deal": {
+                "type": "object",
+                "properties": {
+                    "id": {
+                        "type": "integer"
+                    },
+                    "title": {
+                        "type": "string"
+                    },
+                    "status": {
+                        "type": "string",
+                        "enum": [
+                            "open",
+                            "won",
+                            "lost"
+                        ]
+                    },
+                    "pipeline_id": {
+                        "type": "integer"
+                    },
+                    "stage_id": {
+                        "type": "integer"
+                    },
+                    "value_minor": {
+                        "type": "integer"
+                    },
+                    "currency": {
+                        "type": "string"
+                    },
+                    "contact_id": {
+                        "type": "integer"
+                    },
+                    "owner_id": {
+                        "type": [
+                            "integer",
+                            "null"
+                        ]
+                    },
+                    "created_at": {
+                        "type": "string",
+                        "format": "date-time"
+                    }
+                }
+            },
+            "Task": {
+                "type": "object",
+                "properties": {
+                    "id": {
+                        "type": "integer"
+                    },
+                    "title": {
+                        "type": "string"
+                    },
+                    "status": {
+                        "type": "string",
+                        "enum": [
+                            "open",
+                            "done"
+                        ]
+                    },
+                    "due_at": {
+                        "type": [
+                            "string",
+                            "null"
+                        ],
+                        "format": "date-time"
+                    },
+                    "contact_id": {
+                        "type": [
+                            "integer",
+                            "null"
+                        ]
+                    },
+                    "conversation_id": {
+                        "type": [
+                            "integer",
+                            "null"
+                        ]
+                    },
+                    "deal_id": {
+                        "type": [
+                            "integer",
+                            "null"
+                        ]
+                    },
+                    "assignee_id": {
+                        "type": [
+                            "integer",
+                            "null"
+                        ]
+                    }
+                }
+            },
+            "Appointment": {
+                "type": "object",
+                "properties": {
+                    "id": {
+                        "type": "integer"
+                    },
+                    "status": {
+                        "type": "string"
+                    },
+                    "starts_at": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "ends_at": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "appointment_type_id": {
+                        "type": "integer"
+                    },
+                    "contact_id": {
+                        "type": "integer"
+                    },
+                    "agent_id": {
+                        "type": [
+                            "integer",
+                            "null"
+                        ]
+                    }
+                }
+            },
+            "EventName": {
+                "type": "string",
+                "enum": [
+                    "conversation.created",
+                    "conversation.resolved",
+                    "contact.created",
+                    "csat.submitted",
+                    "deal.stage_changed",
+                    "order.created",
+                    "order.status_changed"
+                ]
+            },
+            "Webhook": {
+                "type": "object",
+                "properties": {
+                    "id": {
+                        "type": "integer"
+                    },
+                    "url": {
+                        "type": "string"
+                    },
+                    "name": {
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    },
+                    "events": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/EventName"
+                        }
+                    },
+                    "disabled": {
+                        "type": "boolean"
+                    },
+                    "secret": {
+                        "type": "string",
+                        "description": "Only in the answer that created it."
+                    }
+                }
+            },
+            "EventEnvelope": {
+                "type": "object",
+                "required": [
+                    "event",
+                    "api_version",
+                    "id",
+                    "occurred_at",
+                    "data"
+                ],
+                "properties": {
+                    "event": {
+                        "type": "string"
+                    },
+                    "api_version": {
+                        "type": "string",
+                        "const": "v1"
+                    },
+                    "id": {
+                        "type": "string",
+                        "format": "uuid"
+                    },
+                    "occurred_at": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "account": {
+                        "type": "object",
+                        "properties": {
+                            "id": {
+                                "type": "integer"
+                            }
+                        }
+                    },
+                    "store": {
+                        "type": "object",
+                        "properties": {
+                            "id": {
+                                "type": "integer"
+                            }
+                        }
+                    }
+                }
+            },
+            "EventConversation": {
+                "allOf": [
+                    {
+                        "$ref": "#/components/schemas/EventEnvelope"
+                    },
+                    {
+                        "type": "object",
+                        "properties": {
+                            "data": {
+                                "$ref": "#/components/schemas/Conversation"
+                            }
+                        }
+                    }
+                ]
+            },
+            "EventContact": {
+                "allOf": [
+                    {
+                        "$ref": "#/components/schemas/EventEnvelope"
+                    },
+                    {
+                        "type": "object",
+                        "properties": {
+                            "data": {
+                                "$ref": "#/components/schemas/Contact"
+                            }
+                        }
+                    }
+                ]
+            },
+            "EventCsat": {
+                "allOf": [
+                    {
+                        "$ref": "#/components/schemas/EventEnvelope"
+                    },
+                    {
+                        "type": "object",
+                        "properties": {
+                            "data": {
+                                "type": "object",
+                                "properties": {
+                                    "id": {
+                                        "type": "integer"
+                                    },
+                                    "conversation_id": {
+                                        "type": "integer"
+                                    },
+                                    "contact_id": {
+                                        "type": "integer"
+                                    },
+                                    "rating": {
+                                        "type": "integer",
+                                        "minimum": 1,
+                                        "maximum": 5
+                                    },
+                                    "feedback": {
+                                        "type": [
+                                            "string",
+                                            "null"
+                                        ]
+                                    },
+                                    "assignee_id": {
+                                        "type": [
+                                            "integer",
+                                            "null"
+                                        ]
+                                    },
+                                    "created_at": {
+                                        "type": "string",
+                                        "format": "date-time"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                ]
+            },
+            "EventDealStage": {
+                "allOf": [
+                    {
+                        "$ref": "#/components/schemas/EventEnvelope"
+                    },
+                    {
+                        "type": "object",
+                        "properties": {
+                            "data": {
+                                "allOf": [
+                                    {
+                                        "$ref": "#/components/schemas/Deal"
+                                    },
+                                    {
+                                        "type": "object",
+                                        "properties": {
+                                            "from_stage": {
+                                                "type": "object",
+                                                "properties": {
+                                                    "id": {
+                                                        "type": "integer"
+                                                    },
+                                                    "name": {
+                                                        "type": "string"
+                                                    }
+                                                }
+                                            },
+                                            "to_stage": {
+                                                "type": "object",
+                                                "properties": {
+                                                    "id": {
+                                                        "type": "integer"
+                                                    },
+                                                    "name": {
+                                                        "type": "string"
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                ]
+                            }
+                        }
+                    }
+                ]
+            },
+            "EventStoreOrder": {
+                "allOf": [
+                    {
+                        "$ref": "#/components/schemas/EventEnvelope"
+                    },
+                    {
+                        "type": "object",
+                        "properties": {
+                            "data": {
+                                "type": "object",
+                                "properties": {
+                                    "store": {
+                                        "type": "object",
+                                        "properties": {
+                                            "id": {
+                                                "type": "integer"
+                                            },
+                                            "platform": {
+                                                "type": "string"
+                                            },
+                                            "name": {
+                                                "type": "string"
+                                            }
+                                        }
+                                    },
+                                    "order": {
+                                        "type": "object",
+                                        "properties": {
+                                            "id": {
+                                                "type": "string"
+                                            },
+                                            "number": {
+                                                "type": "string"
+                                            },
+                                            "status": {
+                                                "type": "string",
+                                                "description": "The platform's status slug (unified statuses for API stores)."
+                                            },
+                                            "status_label": {
+                                                "type": "string"
+                                            },
+                                            "total": {
+                                                "type": [
+                                                    "string",
+                                                    "null"
+                                                ]
+                                            },
+                                            "currency": {
+                                                "type": [
+                                                    "string",
+                                                    "null"
+                                                ]
+                                            },
+                                            "placed_at": {
+                                                "type": [
+                                                    "string",
+                                                    "null"
+                                                ]
+                                            }
+                                        }
+                                    },
+                                    "customer": {
+                                        "type": "object",
+                                        "properties": {
+                                            "name": {
+                                                "type": [
+                                                    "string",
+                                                    "null"
+                                                ]
+                                            },
+                                            "phone": {
+                                                "type": [
+                                                    "string",
+                                                    "null"
+                                                ]
+                                            },
+                                            "email": {
+                                                "type": [
+                                                    "string",
+                                                    "null"
+                                                ]
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                ]
+            },
+            "CallbackOrderStatus": {
+                "allOf": [
+                    {
+                        "$ref": "#/components/schemas/EventEnvelope"
+                    },
+                    {
+                        "type": "object",
+                        "properties": {
+                            "data": {
+                                "type": "object",
+                                "properties": {
+                                    "order_id": {
+                                        "type": "string"
+                                    },
+                                    "number": {
+                                        "type": "string"
+                                    },
+                                    "status": {
+                                        "$ref": "#/components/schemas/UnifiedStatus"
+                                    },
+                                    "external_status": {
+                                        "type": "string",
+                                        "description": "Your code for the status (from the store's map), else the unified one."
+                                    },
+                                    "previous_status": {
+                                        "type": "string"
+                                    },
+                                    "note": {
+                                        "type": "string"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                ]
+            },
+            "CallbackNote": {
+                "allOf": [
+                    {
+                        "$ref": "#/components/schemas/EventEnvelope"
+                    },
+                    {
+                        "type": "object",
+                        "properties": {
+                            "data": {
+                                "type": "object",
+                                "properties": {
+                                    "order_id": {
+                                        "type": "string"
+                                    },
+                                    "number": {
+                                        "type": "string"
+                                    },
+                                    "note": {
+                                        "type": "string"
+                                    },
+                                    "visibility": {
+                                        "type": "string",
+                                        "enum": [
+                                            "private",
+                                            "public"
+                                        ]
+                                    }
+                                }
+                            }
+                        }
+                    }
+                ]
+            },
+            "CallbackRecoverySent": {
+                "allOf": [
+                    {
+                        "$ref": "#/components/schemas/EventEnvelope"
+                    },
+                    {
+                        "type": "object",
+                        "properties": {
+                            "data": {
+                                "type": "object",
+                                "properties": {
+                                    "cart_id": {
+                                        "type": "string"
+                                    },
+                                    "source": {
+                                        "type": "string",
+                                        "enum": [
+                                            "notification",
+                                            "automated_campaign"
+                                        ]
+                                    },
+                                    "channel": {
+                                        "type": [
+                                            "string",
+                                            "null"
+                                        ]
+                                    },
+                                    "sent_at": {
+                                        "type": "string",
+                                        "format": "date-time"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                ]
+            }
+        }
+    }
+}

@@ -1,0 +1,13 @@
+name: ci
+on: [push, pull_request]
+permissions: { contents: read }
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy: { matrix: { rust: ['1.75', 'stable'] } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with: { toolchain: '${{ matrix.rust }}' }
+      - run: cargo build --all-targets
+      - run: cargo test

@@ -1,0 +1,60 @@
+# Hadir Chat Rust SDK
+
+Official Rust SDK for the [Hadir Chat API v1](https://hadir.chat/en/developers): commerce (your own store or system) and
+messaging (automation). Async (`reqwest` with rustls, `serde`). It signs every request, retries writes safely with the
+same `Idempotency-Key`, and verifies the callbacks and events Hadir sends you.
+
+- Docs: <https://hadir.chat/en/developers> (Arabic: <https://hadir.chat/ar/developers>)
+- Contract: `spec/hadir-v1.openapi.yaml` (the frozen `api-v1` contract; methods and models are generated from it)
+
+## Install
+
+```toml
+[dependencies]
+hadirchat = "0.1"
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+serde_json = "1"
+```
+
+## Use
+
+```rust
+let hadir = hadirchat::Client::new(std::env::var("HADIR_KEY")?, std::env::var("HADIR_SECRET")?);
+
+let answer = hadir.commerce().put_order("A-1001", &serde_json::json!({
+    "status": "processing",
+    "customer": { "name": "سارة العتيبي", "phone": "+966555000111" }
+}), Some("order-A-1001-v1")).await?;
+let order: hadirchat::models::Order = serde_json::from_value(answer["order"].clone())?;
+
+hadir.messaging().send_message(&serde_json::json!({ "conversation_id": 1842, "text": "أهلًا سارة، طلبك خرج للتوصيل اليوم." }), None).await?;
+```
+
+## Errors
+
+Refusals return `hadirchat::Error`. Branch on `code` (`validation_failed`, `outside_window`, `template_daily_cap`, …);
+`details`, `message_ar`, `message_en` and `retry_after` carry the rest. Every code: <https://hadir.chat/en/developers/errors>.
+
+## Retries
+
+Writes always carry an `Idempotency-Key` (yours, or one per call). Network errors, `409`, `429` and `5xx` are retried up
+to 3 times (`max_retries`), with growing waits and `Retry-After`, signed again each time with the same key.
+
+## Webhooks
+
+```rust
+let event = hadirchat::construct_event(&raw_body, timestamp_header, signature_header, &webhook_secret)?;
+// Drop repeats by the X-Hadir-Delivery header.
+```
+
+## بالعربية
+
+مكتبة رسمية لواجهة حاضر البرمجية (الإصدار الأول): التجارة (متجرك أو نظامك الخاص) والمراسلة (الأتمتة). توقّع كل استدعاء،
+وتعيد محاولة عمليات الكتابة بأمان بقيمة `Idempotency-Key` نفسها، وتتحقق من الإشعارات الراجعة والأحداث التي يرسلها حاضر.
+
+- التوثيق بالعربية: <https://hadir.chat/ar/developers>
+- كل رموز الأخطاء وطريقة حلها: <https://hadir.chat/ar/developers/errors>
+
+## License
+
+MIT
