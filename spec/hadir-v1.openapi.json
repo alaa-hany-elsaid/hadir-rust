@@ -2,7 +2,7 @@
     "openapi": "3.1.0",
     "info": {
         "title": "Hadir API",
-        "version": "1.0.0",
+        "version": "1.2.0",
         "summary": "Commerce and messaging API for Hadir Chat workspaces.",
         "description": "The public Hadir API, version 1. Two scopes, each on its own key:\n\n- **commerce**: a store or system of the merchant's own («متجر أو نظام آخر (API)»)\n  sends its orders, carts, customers and products; Hadir answers with signed\n  callbacks (status changes, COD answers, notes, cart reminders sent).\n- **messaging**: automation (n8n, Make, Zapier, your own code) sends messages and\n  templates, manages contacts, labels and assignment, creates deals, tasks and\n  appointments, and subscribes to events.\n\n## Authentication and signing\nEvery request carries three headers:\n\n```\nAuthorization: Bearer hdr_<prefix>_<secret>\nX-Hadir-Timestamp: <unix seconds>\nX-Hadir-Signature: sha256=<hex HMAC-SHA256(signing_secret, \"{timestamp}.{METHOD}.{path}.{body}\")>\n```\n\n- `path` is the request path with its query string, e.g. `/api/v1/hadir/commerce/orders/1001`.\n- `body` is the raw request body exactly as sent (empty for GET).\n- The timestamp must be within 5 minutes of our clock.\n- Each signature is accepted once.\n- The key and the signing secret are shown once, when the key is made.\n\n## Idempotency\nSend `Idempotency-Key` (8–100 of `A-Z a-z 0-9 _ -`) on POST, PUT and PATCH.\n\n- The same key with the same request within 24 hours returns the first answer\n  again, with `Idempotent-Replayed: true`.\n- The same key with another request returns `422 idempotency_mismatch`.\n\n## Limits\n- 600 requests a minute per key, and 1,200 a minute per IP.\n- Beyond these: `429 rate_limited` with `Retry-After`.\n\n## Phones and times\n- Phones are full E.164 (`+9665…`). A national number is read in the store's country.\n- Times are ISO 8601. A time without an offset is read in the store's time zone.\n\n## Webhooks (callbacks and events)\nEvery webhook is a POST with these headers:\n\n```\nX-Hadir-Delivery: <uuid, the same on every retry>\nX-Hadir-Timestamp: <unix seconds>\nX-Hadir-Signature: sha256=<hex HMAC-SHA256(webhook_secret, \"{timestamp}.{body}\")>\n```\n\n- Answer with any 2xx within 10 seconds.\n- A failed delivery is retried after 1 m, 5 m, 30 m, 2 h and 6 h.\n- After 10 deliveries in a row fail every attempt, the webhook is switched off.\n\n## Versioning\nThis is v1 and it is frozen. New optional fields and new error codes may be added.\nNothing is renamed or removed within v1.\n",
         "contact": {
@@ -880,6 +880,11 @@
                                                 "type": "object"
                                             }
                                         }
+                                    },
+                                    "fallback": {
+                                        "type": "boolean",
+                                        "default": false,
+                                        "description": "Since 1.1.0. When `true` and the workspace's message fallback is on (its own\nsetting, off by default), a WhatsApp message that fails, has its template\nrefused, reaches a number not on WhatsApp, or is stopped by `409 number_paused`\nor `429 template_daily_cap` is sent once on the next channel the merchant chose,\nonly where the contact already exists on that channel and has not opted out.\nThe answer then carries `channel_used` and `fallback_reason`; a fallback after\nthe answer is announced by the `message.delivery_fallback` event. Without it\nthe request behaves exactly as in 1.0.0.\n"
                                     }
                                 }
                             }
@@ -1601,6 +1606,234 @@
                     }
                 }
             }
+        },
+        "/messaging/transfer_messages": {
+            "get": {
+                "tags": [
+                    "messaging"
+                ],
+                "operationId": "listTransferMessages",
+                "summary": "The transfer messages the merchant's phones forwarded, newest first (needs «رسائل التحويلات» in the plan)",
+                "description": "Every message is listed with what was read from it and its result. A message is matched to an order only when its\nsender and its phone are both trusted, and it is never confirmed without an agent. Answers\n`403 feature_not_in_plan` while the workspace does not have «رسائل التحويلات».\n",
+                "parameters": [
+                    {
+                        "$ref": "#/components/parameters/Timestamp"
+                    },
+                    {
+                        "$ref": "#/components/parameters/Signature"
+                    },
+                    {
+                        "name": "state",
+                        "in": "query",
+                        "required": false,
+                        "schema": {
+                            "$ref": "#/components/schemas/TransferMessageState"
+                        }
+                    },
+                    {
+                        "name": "sender_id",
+                        "in": "query",
+                        "required": false,
+                        "schema": {
+                            "type": "integer"
+                        }
+                    },
+                    {
+                        "name": "device_id",
+                        "in": "query",
+                        "required": false,
+                        "schema": {
+                            "type": "integer"
+                        }
+                    },
+                    {
+                        "name": "since",
+                        "in": "query",
+                        "required": false,
+                        "description": "ISO 8601 time: messages received at or after it.",
+                        "schema": {
+                            "type": "string",
+                            "format": "date-time"
+                        }
+                    },
+                    {
+                        "name": "before_id",
+                        "in": "query",
+                        "required": false,
+                        "description": "The next page: next_before_id of the previous answer.",
+                        "schema": {
+                            "type": "integer"
+                        }
+                    },
+                    {
+                        "name": "limit",
+                        "in": "query",
+                        "required": false,
+                        "schema": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 100,
+                            "default": 50
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "transfer_messages": {
+                                            "type": "array",
+                                            "items": {
+                                                "$ref": "#/components/schemas/TransferMessage"
+                                            }
+                                        },
+                                        "next_before_id": {
+                                            "type": [
+                                                "integer",
+                                                "null"
+                                            ]
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "default": {
+                        "$ref": "#/components/responses/Error"
+                    }
+                }
+            }
+        },
+        "/messaging/transfer_messages/{id}": {
+            "parameters": [
+                {
+                    "name": "id",
+                    "in": "path",
+                    "required": true,
+                    "schema": {
+                        "type": "integer"
+                    }
+                }
+            ],
+            "get": {
+                "tags": [
+                    "messaging"
+                ],
+                "operationId": "getTransferMessage",
+                "summary": "One transfer message with its text (while kept), each step and the candidate orders",
+                "parameters": [
+                    {
+                        "$ref": "#/components/parameters/Timestamp"
+                    },
+                    {
+                        "$ref": "#/components/parameters/Signature"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "transfer_message": {
+                                            "$ref": "#/components/schemas/TransferMessageDetail"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "default": {
+                        "$ref": "#/components/responses/Error"
+                    }
+                }
+            }
+        },
+        "/messaging/transfer_senders": {
+            "get": {
+                "tags": [
+                    "messaging"
+                ],
+                "operationId": "listTransferSenders",
+                "summary": "The senders of transfer messages and their trust, newest first",
+                "parameters": [
+                    {
+                        "$ref": "#/components/parameters/Timestamp"
+                    },
+                    {
+                        "$ref": "#/components/parameters/Signature"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "transfer_senders": {
+                                            "type": "array",
+                                            "items": {
+                                                "$ref": "#/components/schemas/TransferSender"
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "default": {
+                        "$ref": "#/components/responses/Error"
+                    }
+                }
+            }
+        },
+        "/messaging/transfer_devices": {
+            "get": {
+                "tags": [
+                    "messaging"
+                ],
+                "operationId": "listTransferDevices",
+                "summary": "The phones that forward transfer messages and their trust, newest first",
+                "parameters": [
+                    {
+                        "$ref": "#/components/parameters/Timestamp"
+                    },
+                    {
+                        "$ref": "#/components/parameters/Signature"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "transfer_devices": {
+                                            "type": "array",
+                                            "items": {
+                                                "$ref": "#/components/schemas/TransferDevice"
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "default": {
+                        "$ref": "#/components/responses/Error"
+                    }
+                }
+            }
         }
     },
     "webhooks": {
@@ -1821,6 +2054,25 @@
                         "application/json": {
                             "schema": {
                                 "$ref": "#/components/schemas/EventStoreOrder"
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "Received"
+                    }
+                }
+            }
+        },
+        "message.delivery_fallback": {
+            "post": {
+                "summary": "(event, since 1.1.0) A message sent with fallback went on another channel than WhatsApp",
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/EventDeliveryFallback"
                             }
                         }
                     }
@@ -2749,6 +3001,33 @@
                     "created_at": {
                         "type": "string",
                         "format": "date-time"
+                    },
+                    "channel_used": {
+                        "type": "string",
+                        "description": "Since 1.1.0, only when the request sent `fallback`. The channel that carries the message.",
+                        "examples": [
+                            "whatsapp",
+                            "sms",
+                            "email",
+                            "instagram",
+                            "messenger",
+                            "telegram"
+                        ]
+                    },
+                    "fallback_reason": {
+                        "type": [
+                            "string",
+                            "null"
+                        ],
+                        "description": "Since 1.1.0, only when the request sent `fallback`. Why the message is not on WhatsApp; null when it is.",
+                        "enum": [
+                            "template_failed",
+                            "template_refused",
+                            "not_on_whatsapp",
+                            "number_paused",
+                            "template_daily_cap",
+                            null
+                        ]
                     }
                 }
             },
@@ -2885,7 +3164,8 @@
                     "csat.submitted",
                     "deal.stage_changed",
                     "order.created",
-                    "order.status_changed"
+                    "order.status_changed",
+                    "message.delivery_fallback"
                 ]
             },
             "Webhook": {
@@ -3174,6 +3454,61 @@
                     }
                 ]
             },
+            "EventDeliveryFallback": {
+                "allOf": [
+                    {
+                        "$ref": "#/components/schemas/EventEnvelope"
+                    },
+                    {
+                        "type": "object",
+                        "properties": {
+                            "data": {
+                                "type": "object",
+                                "properties": {
+                                    "message_id": {
+                                        "type": "integer",
+                                        "description": "The message id the send request answered with."
+                                    },
+                                    "delivered_message_id": {
+                                        "type": "integer",
+                                        "description": "The message that carried it on the fallback channel."
+                                    },
+                                    "conversation_id": {
+                                        "type": "integer",
+                                        "description": "The conversation of the delivered message."
+                                    },
+                                    "channel_used": {
+                                        "type": "string",
+                                        "examples": [
+                                            "sms",
+                                            "email",
+                                            "instagram",
+                                            "messenger",
+                                            "telegram"
+                                        ]
+                                    },
+                                    "fallback_reason": {
+                                        "type": "string",
+                                        "enum": [
+                                            "template_failed",
+                                            "template_refused",
+                                            "not_on_whatsapp",
+                                            "number_paused",
+                                            "template_daily_cap"
+                                        ]
+                                    },
+                                    "first_channel": {
+                                        "type": "string",
+                                        "examples": [
+                                            "whatsapp"
+                                        ]
+                                    }
+                                }
+                            }
+                        }
+                    }
+                ]
+            },
             "CallbackOrderStatus": {
                 "allOf": [
                     {
@@ -3279,6 +3614,425 @@
                         }
                     }
                 ]
+            },
+            "TransferMessageState": {
+                "type": "string",
+                "enum": [
+                    "reading",
+                    "pending_trust",
+                    "untrusted",
+                    "parsed",
+                    "matched",
+                    "confirmed",
+                    "dismissed",
+                    "duplicate",
+                    "not_money",
+                    "ignored",
+                    "unreadable"
+                ]
+            },
+            "Trust": {
+                "type": "string",
+                "enum": [
+                    "pending",
+                    "trusted",
+                    "untrusted"
+                ]
+            },
+            "TransferMessage": {
+                "type": "object",
+                "properties": {
+                    "id": {
+                        "type": "integer"
+                    },
+                    "received_at": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "sender": {
+                        "type": "string",
+                        "description": "The sender exactly as the phone showed it (a name or a number)."
+                    },
+                    "sender_name": {
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    },
+                    "merchant_phone": {
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    },
+                    "state": {
+                        "$ref": "#/components/schemas/TransferMessageState"
+                    },
+                    "direction": {
+                        "type": [
+                            "string",
+                            "null"
+                        ],
+                        "enum": [
+                            "in",
+                            "out",
+                            "unknown",
+                            null
+                        ]
+                    },
+                    "sender_id": {
+                        "type": [
+                            "integer",
+                            "null"
+                        ]
+                    },
+                    "sender_trust": {
+                        "oneOf": [
+                            {
+                                "$ref": "#/components/schemas/Trust"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ]
+                    },
+                    "sender_kind": {
+                        "type": [
+                            "string",
+                            "null"
+                        ],
+                        "enum": [
+                            "alphanumeric",
+                            "short_code",
+                            "mobile",
+                            null
+                        ]
+                    },
+                    "device_id": {
+                        "type": [
+                            "integer",
+                            "null"
+                        ]
+                    },
+                    "device_name": {
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    },
+                    "device_trust": {
+                        "oneOf": [
+                            {
+                                "$ref": "#/components/schemas/Trust"
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ]
+                    },
+                    "amount": {
+                        "type": [
+                            "string",
+                            "null"
+                        ],
+                        "description": "A decimal string."
+                    },
+                    "currency": {
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    },
+                    "paid_at": {
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    },
+                    "reference": {
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    },
+                    "counterparty": {
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    },
+                    "via": {
+                        "type": [
+                            "string",
+                            "null"
+                        ],
+                        "description": "What read it: a bank parser, universal, pattern, ai or agent."
+                    },
+                    "fields_source": {
+                        "type": "object",
+                        "additionalProperties": {
+                            "type": "string"
+                        }
+                    },
+                    "signals": {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        }
+                    },
+                    "candidates_count": {
+                        "type": "integer"
+                    },
+                    "payment_receipt_id": {
+                        "type": [
+                            "integer",
+                            "null"
+                        ]
+                    },
+                    "order_reference": {
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    },
+                    "conversation_id": {
+                        "type": [
+                            "integer",
+                            "null"
+                        ]
+                    },
+                    "confirmed_by": {
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    },
+                    "confirmed_at": {
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    },
+                    "duplicate_of_id": {
+                        "type": [
+                            "integer",
+                            "null"
+                        ]
+                    },
+                    "text_kept": {
+                        "type": "boolean"
+                    }
+                }
+            },
+            "TransferMessageDetail": {
+                "allOf": [
+                    {
+                        "$ref": "#/components/schemas/TransferMessage"
+                    },
+                    {
+                        "type": "object",
+                        "properties": {
+                            "text": {
+                                "type": [
+                                    "string",
+                                    "null"
+                                ],
+                                "description": "The text while «حفظ نص الرسالة» keeps it; never for a code or money going out."
+                            },
+                            "steps": {
+                                "type": "array",
+                                "items": {
+                                    "type": "object",
+                                    "properties": {
+                                        "at": {
+                                            "type": "string"
+                                        },
+                                        "step": {
+                                            "type": "string"
+                                        },
+                                        "result": {
+                                            "type": "string"
+                                        },
+                                        "detail": {
+                                            "type": "object"
+                                        }
+                                    }
+                                }
+                            },
+                            "corrections": {
+                                "type": "array",
+                                "items": {
+                                    "type": "object"
+                                }
+                            },
+                            "candidates": {
+                                "type": "array",
+                                "items": {
+                                    "type": "object",
+                                    "properties": {
+                                        "key": {
+                                            "type": "string"
+                                        },
+                                        "kind": {
+                                            "type": "string",
+                                            "enum": [
+                                                "store_order",
+                                                "cod"
+                                            ]
+                                        },
+                                        "reference": {
+                                            "type": [
+                                                "string",
+                                                "null"
+                                            ]
+                                        },
+                                        "total": {
+                                            "type": [
+                                                "string",
+                                                "null"
+                                            ]
+                                        },
+                                        "currency": {
+                                            "type": [
+                                                "string",
+                                                "null"
+                                            ]
+                                        },
+                                        "deposit": {
+                                            "type": "boolean"
+                                        },
+                                        "evidence": {
+                                            "type": "array",
+                                            "items": {
+                                                "type": "string",
+                                                "enum": [
+                                                    "amount",
+                                                    "time",
+                                                    "reference",
+                                                    "name",
+                                                    "receipt"
+                                                ]
+                                            }
+                                        },
+                                        "placed_at": {
+                                            "type": [
+                                                "string",
+                                                "null"
+                                            ]
+                                        }
+                                    }
+                                }
+                            },
+                            "conversation_display_id": {
+                                "type": [
+                                    "integer",
+                                    "null"
+                                ]
+                            }
+                        }
+                    }
+                ]
+            },
+            "TransferSender": {
+                "type": "object",
+                "properties": {
+                    "id": {
+                        "type": "integer"
+                    },
+                    "sender": {
+                        "type": "string"
+                    },
+                    "name": {
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    },
+                    "kind": {
+                        "type": "string",
+                        "enum": [
+                            "alphanumeric",
+                            "short_code",
+                            "mobile"
+                        ]
+                    },
+                    "trust": {
+                        "$ref": "#/components/schemas/Trust"
+                    },
+                    "messages_count": {
+                        "type": "integer"
+                    },
+                    "first_seen_at": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "last_seen_at": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "trust_changed_at": {
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    },
+                    "trust_changed_by": {
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    },
+                    "method": {
+                        "type": [
+                            "string",
+                            "null"
+                        ],
+                        "description": "The payment-method card the sender's name looks like."
+                    }
+                }
+            },
+            "TransferDevice": {
+                "type": "object",
+                "properties": {
+                    "id": {
+                        "type": "integer"
+                    },
+                    "device_key": {
+                        "type": "string"
+                    },
+                    "name": {
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    },
+                    "trust": {
+                        "$ref": "#/components/schemas/Trust"
+                    },
+                    "messages_count": {
+                        "type": "integer"
+                    },
+                    "first_seen_at": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "last_seen_at": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "trust_changed_at": {
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    },
+                    "trust_changed_by": {
+                        "type": [
+                            "string",
+                            "null"
+                        ]
+                    }
+                }
             }
         }
     }

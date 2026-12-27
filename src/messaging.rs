@@ -4,7 +4,7 @@ use crate::{Client, Error};
 use serde::Serialize;
 use serde_json::{Map, Value};
 
-/// The messaging part of the Hadir API v1 (16 endpoints).
+/// The messaging part of the Hadir API v1 (20 endpoints).
 #[derive(Clone)]
 pub struct Messaging {
     pub(crate) client: Client,
@@ -89,5 +89,25 @@ impl Messaging {
     /// Remove a subscription. `DELETE /api/v1/hadir/messaging/webhooks/{id}`
     pub async fn unsubscribe_webhook(&self, id: &str) -> Result<Map<String, Value>, Error> {
         self.client.request("DELETE", &format!("/messaging/webhooks/{}", urlencoding::encode(id)), None::<&()>, &[], None).await
+    }
+
+    /// The transfer messages the merchant's phones forwarded, newest first (needs «رسائل التحويلات» in the plan). `GET /api/v1/hadir/messaging/transfer_messages`
+    pub async fn list_transfer_messages(&self, query: &[(&str, String)]) -> Result<Map<String, Value>, Error> {
+        self.client.request("GET", "/messaging/transfer_messages", None::<&()>, query, None).await
+    }
+
+    /// One transfer message with its text (while kept), each step and the candidate orders. `GET /api/v1/hadir/messaging/transfer_messages/{id}`
+    pub async fn get_transfer_message(&self, id: &str) -> Result<Map<String, Value>, Error> {
+        self.client.request("GET", &format!("/messaging/transfer_messages/{}", urlencoding::encode(id)), None::<&()>, &[], None).await
+    }
+
+    /// The senders of transfer messages and their trust, newest first. `GET /api/v1/hadir/messaging/transfer_senders`
+    pub async fn list_transfer_senders(&self) -> Result<Map<String, Value>, Error> {
+        self.client.request("GET", "/messaging/transfer_senders", None::<&()>, &[], None).await
+    }
+
+    /// The phones that forward transfer messages and their trust, newest first. `GET /api/v1/hadir/messaging/transfer_devices`
+    pub async fn list_transfer_devices(&self) -> Result<Map<String, Value>, Error> {
+        self.client.request("GET", "/messaging/transfer_devices", None::<&()>, &[], None).await
     }
 }
