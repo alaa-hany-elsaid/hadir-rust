@@ -731,7 +731,7 @@ paths:
       responses:
         '204': { description: Removed }
         default: { $ref: '#/components/responses/Error' }
-  # Additive after api-v1.1 (owner bundle B, 2026-12-27): «رسائل التحويلات», read only.
+  # Additive in 1.2.0: «رسائل التحويلات» (transfer messages), read only.
   /messaging/transfer_messages:
     get:
       tags: [messaging]
@@ -1334,7 +1334,7 @@ components:
                 channel: { type: [string, 'null'] }
                 sent_at: { type: string, format: date-time }
 
-    # Additive after api-v1.1 (owner bundle B, 2026-12-27): «رسائل التحويلات».
+    # Additive in 1.2.0: «رسائل التحويلات» (transfer messages).
     TransferMessageState:
       type: string
       enum: [reading, pending_trust, untrusted, parsed, matched, confirmed, dismissed, duplicate, not_money, ignored, unreadable]
