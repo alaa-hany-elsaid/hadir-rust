@@ -1064,7 +1064,7 @@ paths:
       tags: [accounting]
       operationId: recordAccountingPayment
       summary: "Record a payment against the invoice (Odoo and ERPNext only; write_not_supported for the other three)"
-      description: "Needs a write key and an Idempotency-Key. A retry with the same Idempotency-Key is the same payment (answered 200 with duplicate true), never a second one. system_unavailable means the payment MAY be recorded: retry with the same key."
+      description: "Needs a write key and an Idempotency-Key. Any amount above zero and up to the invoice's open amount: a part payment leaves the invoice partial, the rest closes it. More than the open amount is payment_refused with reason amount_exceeds_due and details.amount_due; zero or less is payment_refused with reason invalid_amount. The answer says what is left: invoice.status (partial, paid…) and invoice.amount_due after the payment (left out when the system did not answer that read; the payment is recorded either way). A retry with the same Idempotency-Key and body gets the first answer again, unchanged (same status and body, duplicate as it was), with the header Idempotent-Replayed: true; it is never a second payment. system_unavailable means the payment MAY be recorded: retry with the same key; that retry finds it in the system and answers 200 with duplicate true."
       parameters: [{ $ref: '#/components/parameters/Timestamp' }, { $ref: '#/components/parameters/Signature' }, { $ref: '#/components/parameters/ConnectionId' }, { $ref: '#/components/parameters/SystemId' }, { name: Idempotency-Key, in: header, required: true, schema: { type: string, pattern: '^[A-Za-z0-9_-]{8,100}$' } }]
       requestBody:
         required: true
@@ -1083,12 +1083,12 @@ paths:
           description: Recorded
           content:
             application/json:
-              schema: { type: object, properties: { payment: { $ref: '#/components/schemas/AccountingPaymentRecorded' } } }
+              schema: { type: object, properties: { payment: { $ref: '#/components/schemas/AccountingPaymentRecorded' }, invoice: { $ref: '#/components/schemas/AccountingInvoiceAfterPayment' } } }
         '200':
           description: Recorded before (the same Idempotency-Key)
           content:
             application/json:
-              schema: { type: object, properties: { payment: { $ref: '#/components/schemas/AccountingPaymentRecorded' } } }
+              schema: { type: object, properties: { payment: { $ref: '#/components/schemas/AccountingPaymentRecorded' }, invoice: { $ref: '#/components/schemas/AccountingInvoiceAfterPayment' } } }
         default: { $ref: '#/components/responses/Error' }
   /accounting/connections/{connection_id}/changes/{kind}:
     get:
@@ -1114,7 +1114,7 @@ paths:
       tags: [accounting]
       operationId: listAccountingEvents
       summary: "The connection's events (invoice.*, payment.*), oldest first, in the webhook shape"
-      parameters: [{ $ref: '#/components/parameters/Timestamp' }, { $ref: '#/components/parameters/Signature' }, { $ref: '#/components/parameters/ConnectionId' }, { name: after, in: query, schema: { type: integer } }, { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100 } }]
+      parameters: [{ $ref: '#/components/parameters/Timestamp' }, { $ref: '#/components/parameters/Signature' }, { $ref: '#/components/parameters/ConnectionId' }, { name: after, in: query, schema: { type: integer } }, { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100 } }, { name: latest, in: query, description: 'The newest N events (1–100), still oldest first, for a caller that keeps no cursor; next_after is null. Without it, events after `after`, oldest first.', schema: { type: integer, minimum: 1, maximum: 100 } }]
       responses:
         '200':
           description: OK
@@ -1267,7 +1267,7 @@ components:
       name: id
       in: path
       required: true
-      description: The record's id in the accounting system.
+      description: "The record's id in the accounting system, in its own format: digits only for Odoo, Zoho Books, Qoyod and Daftra; an ERPNext document name. Anything else is refused with invalid_id before the system is called."
       schema: { type: string, maxLength: 140 }
     ConversationId:
       name: id
@@ -1358,11 +1358,11 @@ components:
                      store_unavailable, not_found, invalid_json, invalid_request, validation_failed, idempotency_key_invalid,
                      idempotency_mismatch, idempotency_in_progress, outside_window, opted_out, number_paused,
                      template_daily_cap, batch_too_large, conflict, rate_limited, connection_unavailable, not_supported,
-                     write_not_supported, idempotency_key_required, payment_refused, system_unavailable, internal]
+                     write_not_supported, idempotency_key_required, payment_refused, system_unavailable, invalid_id, internal]
             message: { type: string, description: "In the caller's language (Accept-Language en, else the workspace's)." }
             message_ar: { type: string }
             message_en: { type: string }
-            details: { type: object, description: 'For validation_failed: field → reason (invalid, required, …).' }
+            details: { type: object, description: 'For validation_failed: field → reason (invalid, required, …). For invalid_id: field, system and expected (digits for Odoo, Zoho Books, Qoyod and Daftra; document_name for ERPNext: up to 140 characters, no control characters, no \\ ? # %; a / of a naming series is allowed, URL-encoded in the path as %2F, never an empty, . or .. part).' }
     KeyFacts:
       type: object
       properties:
@@ -1897,9 +1897,16 @@ components:
         customer_id: { type: [string, 'null'] }
         total: { $ref: '#/components/schemas/AccountingMoney' }
         issued_on: { type: [string, 'null'], format: date }
+    AccountingInvoiceAfterPayment:
+      type: object
+      description: The invoice once the payment is in.
+      properties:
+        id: { type: string }
+        status: { type: string, description: 'partial while something is still open, paid once nothing is (the system''s other statuses as they come).' }
+        amount_due: { $ref: '#/components/schemas/AccountingMoney' }
     AccountingPaymentRecorded:
       type: object
       properties:
         id: { type: string }
         number: { type: [string, 'null'] }
-        duplicate: { type: boolean, description: "True when the same Idempotency-Key recorded it before." }
+        duplicate: { type: boolean, description: "True when the system already had this payment (a retry after system_unavailable). A replay of a stored answer keeps the first answer's value; Idempotent-Replayed: true marks the replay." }

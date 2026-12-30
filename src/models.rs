@@ -918,6 +918,17 @@ pub struct AccountingCreditNote {
     pub issued_on: Option<String>,
 }
 
+/// AccountingInvoiceAfterPayment (Hadir API v1).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct AccountingInvoiceAfterPayment {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub amount_due: Option<AccountingMoney>,
+}
+
 /// AccountingPaymentRecorded (Hadir API v1).
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct AccountingPaymentRecorded {

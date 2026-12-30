@@ -2467,7 +2467,7 @@
         ],
         "operationId": "recordAccountingPayment",
         "summary": "Record a payment against the invoice (Odoo and ERPNext only; write_not_supported for the other three)",
-        "description": "Needs a write key and an Idempotency-Key. A retry with the same Idempotency-Key is the same payment (answered 200 with duplicate true), never a second one. system_unavailable means the payment MAY be recorded: retry with the same key.",
+        "description": "Needs a write key and an Idempotency-Key. Any amount above zero and up to the invoice's open amount: a part payment leaves the invoice partial, the rest closes it. More than the open amount is payment_refused with reason amount_exceeds_due and details.amount_due; zero or less is payment_refused with reason invalid_amount. The answer says what is left: invoice.status (partial, paid…) and invoice.amount_due after the payment (left out when the system did not answer that read; the payment is recorded either way). A retry with the same Idempotency-Key and body gets the first answer again, unchanged (same status and body, duplicate as it was), with the header Idempotent-Replayed: true; it is never a second payment. system_unavailable means the payment MAY be recorded: retry with the same key; that retry finds it in the system and answers 200 with duplicate true.",
         "parameters": [
           {
             "$ref": "#/components/parameters/Timestamp"
@@ -2533,6 +2533,9 @@
                   "properties": {
                     "payment": {
                       "$ref": "#/components/schemas/AccountingPaymentRecorded"
+                    },
+                    "invoice": {
+                      "$ref": "#/components/schemas/AccountingInvoiceAfterPayment"
                     }
                   }
                 }
@@ -2548,6 +2551,9 @@
                   "properties": {
                     "payment": {
                       "$ref": "#/components/schemas/AccountingPaymentRecorded"
+                    },
+                    "invoice": {
+                      "$ref": "#/components/schemas/AccountingInvoiceAfterPayment"
                     }
                   }
                 }
@@ -2695,6 +2701,16 @@
           {
             "name": "limit",
             "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            }
+          },
+          {
+            "name": "latest",
+            "in": "query",
+            "description": "The newest N events (1–100), still oldest first, for a caller that keeps no cursor; next_after is null. Without it, events after `after`, oldest first.",
             "schema": {
               "type": "integer",
               "minimum": 1,
@@ -3176,7 +3192,7 @@
         "name": "id",
         "in": "path",
         "required": true,
-        "description": "The record's id in the accounting system.",
+        "description": "The record's id in the accounting system, in its own format: digits only for Odoo, Zoho Books, Qoyod and Daftra; an ERPNext document name. Anything else is refused with invalid_id before the system is called.",
         "schema": {
           "type": "string",
           "maxLength": 140
@@ -3379,6 +3395,7 @@
                   "idempotency_key_required",
                   "payment_refused",
                   "system_unavailable",
+                  "invalid_id",
                   "internal"
                 ]
               },
@@ -3394,7 +3411,7 @@
               },
               "details": {
                 "type": "object",
-                "description": "For validation_failed: field → reason (invalid, required, …)."
+                "description": "For validation_failed: field → reason (invalid, required, …). For invalid_id: field, system and expected (digits for Odoo, Zoho Books, Qoyod and Daftra; document_name for ERPNext: up to 140 characters, no control characters, no \\\\ ? # %; a / of a naming series is allowed, URL-encoded in the path as %2F, never an empty, . or .. part)."
               }
             }
           }
@@ -5507,6 +5524,22 @@
           }
         }
       },
+      "AccountingInvoiceAfterPayment": {
+        "type": "object",
+        "description": "The invoice once the payment is in.",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "description": "partial while something is still open, paid once nothing is (the system's other statuses as they come)."
+          },
+          "amount_due": {
+            "$ref": "#/components/schemas/AccountingMoney"
+          }
+        }
+      },
       "AccountingPaymentRecorded": {
         "type": "object",
         "properties": {
@@ -5521,7 +5554,7 @@
           },
           "duplicate": {
             "type": "boolean",
-            "description": "True when the same Idempotency-Key recorded it before."
+            "description": "True when the system already had this payment (a retry after system_unavailable). A replay of a stored answer keeps the first answer's value; Idempotent-Replayed: true marks the replay."
           }
         }
       }
