@@ -185,9 +185,12 @@ paths:
     put:
       tags: [commerce]
       operationId: putCart
-      summary: An abandoned cart, with the customer's consent to a reminder
+      summary: An abandoned cart
       description: |
-        - A cart is kept only with `consent: true`; anything else returns `422 consent_required`.
+        - No consent value is needed (like Salla and Zid); a `consent` field is accepted and ignored.
+        - Hadir counts the cart as abandoned (`cart.abandoned`) after about 30 minutes without a checkout, and
+          waits for a phone number when only an email came first.
+        - Opt-outs, quiet hours, at most one reminder a day and three a week, and WhatsApp's 24-hour window apply.
         - The reminder is the workspace's own «السلة المتروكة» notification or automated campaign.
         - When the reminder falls due, Hadir reads the cart again and sends nothing
           if it was recovered meanwhile.
@@ -889,7 +892,7 @@ components:
               type: string
               enum: [unauthorized, signature_missing, signature_invalid, timestamp_skew, replayed, scope, feature_not_in_plan,
                      store_unavailable, not_found, invalid_json, invalid_request, validation_failed, idempotency_key_invalid,
-                     idempotency_mismatch, idempotency_in_progress, consent_required, outside_window, opted_out, number_paused,
+                     idempotency_mismatch, idempotency_in_progress, outside_window, opted_out, number_paused,
                      template_daily_cap, batch_too_large, conflict, rate_limited, internal]
             message: { type: string, description: "In the caller's language (Accept-Language en, else the workspace's)." }
             message_ar: { type: string }
@@ -969,9 +972,8 @@ components:
         updated_at: { type: string, format: date-time }
     CartInput:
       type: object
-      required: [consent]
       properties:
-        consent: { type: boolean, const: true, description: The customer agreed to be reminded. }
+        consent: { type: boolean, deprecated: true, description: Accepted and ignored (no consent is needed since 2026-12-30). }
         customer: { $ref: '#/components/schemas/CustomerInput' }
         total: { $ref: '#/components/schemas/Money' }
         currency: { type: string, minLength: 3, maxLength: 3 }

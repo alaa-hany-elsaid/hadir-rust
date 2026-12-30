@@ -41,7 +41,7 @@ impl Commerce {
         self.client.request("GET", &format!("/commerce/carts/{}", urlencoding::encode(id)), None::<&()>, &[], None).await
     }
 
-    /// An abandoned cart, with the customer's consent to a reminder. `PUT /api/v1/hadir/commerce/carts/{id}`
+    /// An abandoned cart. `PUT /api/v1/hadir/commerce/carts/{id}`
     pub async fn put_cart<B: Serialize + ?Sized>(&self, id: &str, body: &B, idempotency_key: Option<&str>) -> Result<Map<String, Value>, Error> {
         self.client.request("PUT", &format!("/commerce/carts/{}", urlencoding::encode(id)), Some(body), &[], idempotency_key).await
     }

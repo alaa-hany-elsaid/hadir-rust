@@ -306,8 +306,8 @@
                     "commerce"
                 ],
                 "operationId": "putCart",
-                "summary": "An abandoned cart, with the customer's consent to a reminder",
-                "description": "- A cart is kept only with `consent: true`; anything else returns `422 consent_required`.\n- The reminder is the workspace's own «السلة المتروكة» notification or automated campaign.\n- When the reminder falls due, Hadir reads the cart again and sends nothing\n  if it was recovered meanwhile.\n",
+                "summary": "An abandoned cart",
+                "description": "- No consent value is needed (like Salla and Zid); a `consent` field is accepted and ignored.\n- Hadir counts the cart as abandoned (`cart.abandoned`) after about 30 minutes without a checkout, and\n  waits for a phone number when only an email came first.\n- Opt-outs, quiet hours, at most one reminder a day and three a week, and WhatsApp's 24-hour window apply.\n- The reminder is the workspace's own «السلة المتروكة» notification or automated campaign.\n- When the reminder falls due, Hadir reads the cart again and sends nothing\n  if it was recovered meanwhile.\n",
                 "parameters": [
                     {
                         "$ref": "#/components/parameters/Timestamp"
@@ -2040,7 +2040,6 @@
                                     "idempotency_key_invalid",
                                     "idempotency_mismatch",
                                     "idempotency_in_progress",
-                                    "consent_required",
                                     "outside_window",
                                     "opted_out",
                                     "number_paused",
@@ -2371,14 +2370,11 @@
             },
             "CartInput": {
                 "type": "object",
-                "required": [
-                    "consent"
-                ],
                 "properties": {
                     "consent": {
                         "type": "boolean",
-                        "const": true,
-                        "description": "The customer agreed to be reminded."
+                        "deprecated": true,
+                        "description": "Accepted and ignored (no consent is needed since 2026-12-30)."
                     },
                     "customer": {
                         "$ref": "#/components/schemas/CustomerInput"
