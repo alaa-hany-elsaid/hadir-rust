@@ -58,12 +58,17 @@ groups = {}
 for path, item in spec["paths"].items():
     for m in ("get", "post", "put", "patch", "delete"):
         if m in item: groups.setdefault(item[m]["tags"][0], []).append((m.upper(), path, item[m]))
+# Operations that had no body at this SDK's first release and later gained an OPTIONAL one: their method keeps its first
+# signature and a «..._with_body» method sends the body. Never shrink this list.
+GAINED_OPTIONAL_BODY = {"commercePing"}
+
 for tag, ops in groups.items():
     cls = tag.capitalize()
     body = ""
     for method, path, op in ops:
         params = re.findall(r"\{(\w+)\}", path)
-        generic = "requestBody" in op
+        late_body = "requestBody" in op and op["operationId"] in GAINED_OPTIONAL_BODY
+        generic = "requestBody" in op and not late_body
         args = ["&self"] + [f"{snake(p)}: &str" for p in params]
         if generic: args.append("body: &B")
         query = [resolve(p) for p in op.get("parameters", []) if resolve(p).get("in") == "query"]
@@ -79,5 +84,9 @@ for tag, ops in groups.items():
         summary = op.get("summary") or op["operationId"]
         gen = "<B: Serialize + ?Sized>" if generic else ""
         body += f"\n    /// {summary}. `{method} /api/v1/hadir{path}`\n    pub async fn {name}{gen}({', '.join(args)}) -> Result<Map<String, Value>, Error> {{\n        {call}\n    }}\n"
+        if late_body:
+            wargs = args[:-1] + ["body: &B"] + args[-1:] if write else args + ["body: &B"]
+            wcall = call.replace("None::<&()>", "Some(body)", 1)
+            body += f"\n    /// {summary}, with its optional body. `{method} /api/v1/hadir{path}`\n    pub async fn {name}_with_body<B: Serialize + ?Sized>({', '.join(wargs)}) -> Result<Map<String, Value>, Error> {{\n        {wcall}\n    }}\n"
     (ROOT / f"src/{tag}.rs").write_text(HEADER + "use crate::{Client, Error};\n#[allow(unused_imports)]\nuse serde::Serialize;\nuse serde_json::{Map, Value};\n\n" + f"/// The {tag} part of the Hadir API v1 ({len(ops)} endpoints).\n#[derive(Clone)]\npub struct {cls} {{\n    pub(crate) client: Client,\n}}\n\nimpl {cls} {{" + body + "}\n")
 print("generated")
