@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Hadir API
-  version: 1.0.0
+  version: 1.4.0
   summary: Commerce and messaging API for Hadir Chat workspaces.
   description: |
     The public Hadir API, version 1. Two scopes, each on its own key:
@@ -28,6 +28,19 @@ info:
     - Each signature is accepted once.
     - The key and the signing secret are shown once, when the key is made.
 
+    ## Automation keys (since 1.3.0)
+    A messaging key of the type `automation` («مفتاح الأتمتة»: n8n, Make, Zapier) is
+    sent as `Authorization: Bearer hdr_…` **alone**: no timestamp, no signature (any sent
+    are ignored). It has no signing secret.
+
+    - It opens the connector operations only: `ping`, `messages`, `contacts` (find, create,
+      update), conversation labels and assignment, deals, tasks, appointments, the pickers
+      (inboxes, labels, agents, teams), `webhooks` and `events/recent`. Any other operation,
+      «رسائل التحويلات» (`transfer_*`) and payment operations included, answers `403 scope`.
+    - 120 requests a minute per automation key, on top of the limits below.
+    - Revoke it in «مفاتيح API»; the token is shown once.
+    - Every other key is unchanged and must sign every request.
+
     ## Idempotency
     Send `Idempotency-Key` (8–100 of `A-Z a-z 0-9 _ -`) on POST, PUT and PATCH.
 
@@ -37,6 +50,7 @@ info:
 
     ## Limits
     - 600 requests a minute per key, and 1,200 a minute per IP.
+    - An automation key: also 120 a minute (since 1.3.0).
     - Beyond these: `429 rate_limited` with `Retry-After`.
 
     ## Phones and times
@@ -55,6 +69,12 @@ info:
     - Answer with any 2xx within 10 seconds.
     - A failed delivery is retried after 1 m, 5 m, 30 m, 2 h and 6 h.
     - After 10 deliveries in a row fail every attempt, the webhook is switched off.
+    - `message.created` (since 1.3.0): at most 60 deliveries a minute per webhook; the
+      rest of that minute's `message.created` are skipped for that webhook (never queued,
+      never retried). Private notes, activity rows and private conversations are never sent.
+      The body never carries the message text or attachments.
+    - Every event is also kept for polling: `GET /messaging/events/recent` (the last 50 of
+      each type, 7 days at most).
 
     ## Versioning
     This is v1 and it is frozen. New optional fields and new error codes may be added.
@@ -63,8 +83,7 @@ info:
     name: Hadir Chat
     url: https://hadir.chat
   license:
-    name: MIT
-    identifier: MIT
+    name: Proprietary
 servers:
   - url: https://app.hadir.chat/api/v1/hadir
 security:
@@ -72,6 +91,8 @@ security:
 tags:
   - name: commerce
   - name: messaging
+  - name: accounting
+    description: "E14: invoices, balances and payments of the workspace's Odoo, ERPNext, Daftra, Qoyod or Zoho Books connection, one shape for all five. An accounting key (read, or write to record payments). Off until Hadir turns it on for the workspace."
 paths:
   /commerce/ping:
     post:
@@ -79,6 +100,21 @@ paths:
       operationId: commercePing
       summary: Check the key, the store and the clock
       parameters: [{ $ref: '#/components/parameters/Timestamp' }, { $ref: '#/components/parameters/Signature' }]
+      requestBody:
+        required: false
+        description: Optional. A platform plugin (Botble) says who it is; kept for its store's card. Bad values are dropped, never refused.
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                plugin:
+                  type: object
+                  properties:
+                    name: { type: string, maxLength: 64, example: hadir-botble }
+                    version: { type: string, maxLength: 32 }
+                    platform_version: { type: string, maxLength: 32, description: "The platform's own version (Botble's)." }
+                    site_url: { type: string, format: uri }
       responses:
         '200':
           description: OK
@@ -89,7 +125,12 @@ paths:
                 properties:
                   ok: { type: boolean }
                   server_time: { type: string, format: date-time }
-                  store: { type: object, properties: { id: { type: integer }, name: { type: string } } }
+                  store:
+                    type: object
+                    properties:
+                      id: { type: integer }
+                      name: { type: string }
+                      platform: { type: string, enum: [custom, botble], description: The card the store was made from. }
                   key: { $ref: '#/components/schemas/KeyFacts' }
         default: { $ref: '#/components/responses/Error' }
   /commerce/statuses:
@@ -165,9 +206,13 @@ paths:
           application/json:
             schema:
               type: object
-              required: [status]
+              description: '`status`, `shipping_status` or both.'
               properties:
-                status: { type: string, maxLength: 64, description: "The store's own code, or a unified status." }
+                status: { type: string, maxLength: 64, description: "The store's own code, or a unified status. Optional when shipping_status is sent." }
+                shipping_status:
+                  type: string
+                  maxLength: 64
+                  description: "The shipment's own code (mapped as shipping:<code>). Without status, the order's kept code is used."
                 note: { type: string, maxLength: 2000 }
       responses:
         '200': { $ref: '#/components/responses/OrderAnswer' }
@@ -187,10 +232,10 @@ paths:
       operationId: putCart
       summary: An abandoned cart
       description: |
-        - No consent value is needed (like Salla and Zid); a `consent` field is accepted and ignored.
-        - Hadir counts the cart as abandoned (`cart.abandoned`) after about 30 minutes without a checkout, and
-          waits for a phone number when only an email came first.
-        - Opt-outs, quiet hours, at most one reminder a day and three a week, and WhatsApp's 24-hour window apply.
+        - No consent field is needed; a `consent` sent by an older client is ignored. Hadir keeps the
+          customer's unsubscribe list, quiet hours and the marketing limit when it sends the reminder.
+        - The cart counts as abandoned (`cart.abandoned`, and your webhooks) only after 30 minutes with no
+          newer update and no order, a little longer when it has an email but no phone yet.
         - The reminder is the workspace's own «السلة المتروكة» notification or automated campaign.
         - When the reminder falls due, Hadir reads the cart again and sends nothing
           if it was recovered meanwhile.
@@ -438,6 +483,18 @@ paths:
                     language: { type: string, examples: [ar, en_US] }
                     category: { type: string }
                     processed_params: { type: object }
+                fallback:
+                  type: boolean
+                  default: false
+                  description: |
+                    Since 1.1.0. When `true` and the workspace's message fallback is on (its own
+                    setting, off by default), a WhatsApp message that fails, has its template
+                    refused, reaches a number not on WhatsApp, or is stopped by `409 number_paused`
+                    or `429 template_daily_cap` is sent once on the next channel the merchant chose,
+                    only where the contact already exists on that channel and has not opted out.
+                    The answer then carries `channel_used` and `fallback_reason`; a fallback after
+                    the answer is announced by the `message.delivery_fallback` event. Without it
+                    the request behaves exactly as in 1.0.0.
       responses:
         '201':
           description: Created
@@ -449,10 +506,34 @@ paths:
                   message: { $ref: '#/components/schemas/Message' }
         default: { $ref: '#/components/responses/Error' }
   /messaging/contacts:
+    get:
+      tags: [messaging]
+      operationId: findContacts
+      summary: (since 1.3.0) Find contacts by exact phone and/or email
+      description: |
+        Exact match only, never fuzzy. `phone` is read as E.164 (`+9665…`, `00…` is read as `+`) and compared with the
+        contact's phone exactly; `email` is compared without case. Send at least one; with both, a contact must match both.
+        Returns 0 to 25 contacts, oldest first: several can match, the caller decides. Private contacts are never listed.
+      parameters:
+        - { $ref: '#/components/parameters/Timestamp' }
+        - { $ref: '#/components/parameters/Signature' }
+        - { name: phone, in: query, required: false, description: 'E.164, URL-encoded (%2B for the plus).', schema: { type: string } }
+        - { name: email, in: query, required: false, schema: { type: string, format: email } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  contacts: { type: array, maxItems: 25, items: { $ref: '#/components/schemas/Contact' } }
+        default: { $ref: '#/components/responses/Error' }
     post:
       tags: [messaging]
       operationId: upsertContact
-      summary: Create a contact, or update the one with the same phone, email or identifier
+      summary: Create a contact, or complete the one with the same phone, email or identifier
+      description: An existing contact found by phone, email or identifier keeps its name, phone, email and identifier; only the ones it does not have yet are filled in, and custom attributes it already has are kept. To change an existing contact, PATCH it by its id.
       parameters:
         - { $ref: '#/components/parameters/Timestamp' }
         - { $ref: '#/components/parameters/Signature' }
@@ -505,6 +586,40 @@ paths:
                 remove: { type: array, items: { type: string } }
       responses:
         '200': { $ref: '#/components/responses/ConversationAnswer' }
+        default: { $ref: '#/components/responses/Error' }
+  /messaging/conversations/{id}/notes:
+    parameters: [{ $ref: '#/components/parameters/ConversationId' }]
+    post:
+      tags: [messaging]
+      operationId: addPrivateNote
+      summary: Add a private note to a conversation (seen by the team only, never sent to the customer; since 1.4.0)
+      description: |
+        The note appears in the conversation as a private note from the administrator who made the key. Nothing is
+        sent on any channel. Works with an automation key (bearer only) and with a signed messaging key.
+        Errors: 404 `not_found` (no such conversation, or one hidden by the workspace's privacy settings);
+        422 `validation_failed` with `details.content` = `required` or `too_long` (more than 10000 characters).
+      parameters:
+        - { $ref: '#/components/parameters/Timestamp' }
+        - { $ref: '#/components/parameters/Signature' }
+        - { $ref: '#/components/parameters/IdempotencyKey' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [content]
+              properties:
+                content: { type: string, minLength: 1, maxLength: 10000 }
+      responses:
+        '201':
+          description: The note was added.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  note: { $ref: '#/components/schemas/PrivateNote' }
         default: { $ref: '#/components/responses/Error' }
   /messaging/conversations/{id}/assignment:
     parameters: [{ $ref: '#/components/parameters/ConversationId' }]
@@ -722,6 +837,295 @@ paths:
       responses:
         '204': { description: Removed }
         default: { $ref: '#/components/responses/Error' }
+  # Additive after api-v1.2 (integrations plan Step 7, 2026-12-28): polling for connectors.
+  /messaging/events/recent:
+    get:
+      tags: [messaging]
+      operationId: recentEvents
+      summary: (since 1.3.0) The latest events of one type, newest first, for polling triggers
+      description: |
+        Exactly the bodies a webhook subscribed to the event receives (dedupe on `id`). Kept: the last 50 of each type
+        per workspace, 7 days at most, recorded whether or not a webhook subscribes. Empty until the first event.
+      parameters:
+        - { $ref: '#/components/parameters/Timestamp' }
+        - { $ref: '#/components/parameters/Signature' }
+        - { name: event, in: query, required: true, schema: { $ref: '#/components/schemas/EventName' } }
+        - { name: limit, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 50, default: 10 } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  events: { type: array, maxItems: 50, items: { $ref: '#/components/schemas/EventEnvelope' } }
+        default: { $ref: '#/components/responses/Error' }
+  # Additive after api-v1.1 (owner bundle B, 2026-12-27): «رسائل التحويلات», read only.
+  /messaging/transfer_messages:
+    get:
+      tags: [messaging]
+      operationId: listTransferMessages
+      summary: The transfer messages the merchant's phones forwarded, newest first (needs «رسائل التحويلات» in the plan)
+      description: |
+        Needs a messaging key made with the «رسائل التحويلات» permission (off by default; an administrator ticks it when
+        making the key). Any other key gets 403 `scope`. The same for the other transfer endpoints.
+
+        Every message is listed with what was read from it and its result. A message is matched to an order only when its
+        sender and its phone are both trusted, and it is never confirmed without an agent. Answers
+        `403 feature_not_in_plan` while the workspace does not have «رسائل التحويلات».
+      parameters:
+        - { $ref: '#/components/parameters/Timestamp' }
+        - { $ref: '#/components/parameters/Signature' }
+        - { name: state, in: query, required: false, schema: { $ref: '#/components/schemas/TransferMessageState' } }
+        - { name: sender_id, in: query, required: false, schema: { type: integer } }
+        - { name: device_id, in: query, required: false, schema: { type: integer } }
+        - { name: since, in: query, required: false, description: 'ISO 8601 time: messages received at or after it.', schema: { type: string, format: date-time } }
+        - { name: before_id, in: query, required: false, description: 'The next page: next_before_id of the previous answer.', schema: { type: integer } }
+        - { name: limit, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 100, default: 50 } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  transfer_messages: { type: array, items: { $ref: '#/components/schemas/TransferMessage' } }
+                  next_before_id: { type: [integer, 'null'] }
+        default: { $ref: '#/components/responses/Error' }
+  /messaging/transfer_messages/{id}:
+    parameters: [{ name: id, in: path, required: true, schema: { type: integer } }]
+    get:
+      tags: [messaging]
+      operationId: getTransferMessage
+      summary: One transfer message with its text (while kept), each step and the candidate orders
+      parameters: [{ $ref: '#/components/parameters/Timestamp' }, { $ref: '#/components/parameters/Signature' }]
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  transfer_message: { $ref: '#/components/schemas/TransferMessageDetail' }
+        default: { $ref: '#/components/responses/Error' }
+  /messaging/transfer_senders:
+    get:
+      tags: [messaging]
+      operationId: listTransferSenders
+      summary: The senders of transfer messages and their trust, newest first
+      parameters: [{ $ref: '#/components/parameters/Timestamp' }, { $ref: '#/components/parameters/Signature' }]
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  transfer_senders: { type: array, items: { $ref: '#/components/schemas/TransferSender' } }
+        default: { $ref: '#/components/responses/Error' }
+  /messaging/transfer_devices:
+    get:
+      tags: [messaging]
+      operationId: listTransferDevices
+      summary: The phones that forward transfer messages and their trust, newest first
+      parameters: [{ $ref: '#/components/parameters/Timestamp' }, { $ref: '#/components/parameters/Signature' }]
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  transfer_devices: { type: array, items: { $ref: '#/components/schemas/TransferDevice' } }
+        default: { $ref: '#/components/responses/Error' }
+  /accounting/ping:
+    post:
+      tags: [accounting]
+      operationId: accountingPing
+      summary: Check the key and the clock
+      parameters: [{ $ref: '#/components/parameters/Timestamp' }, { $ref: '#/components/parameters/Signature' }]
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: { type: boolean }
+                  server_time: { type: string, format: date-time }
+                  key: { type: object, properties: { prefix: { type: string }, access: { type: string, enum: [read, write] } } }
+        default: { $ref: '#/components/responses/Error' }
+  /accounting/connections:
+    get:
+      tags: [accounting]
+      operationId: listAccountingConnections
+      summary: "The workspace's accounting connections and what each can answer"
+      parameters: [{ $ref: '#/components/parameters/Timestamp' }, { $ref: '#/components/parameters/Signature' }]
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  connections: { type: array, items: { $ref: '#/components/schemas/AccountingConnection' } }
+        default: { $ref: '#/components/responses/Error' }
+  /accounting/connections/{connection_id}/customers:
+    get:
+      tags: [accounting]
+      operationId: findAccountingCustomers
+      summary: "Find a customer by exactly one of phone, email or the system's own id (never a list of everyone)"
+      parameters: [{ $ref: '#/components/parameters/Timestamp' }, { $ref: '#/components/parameters/Signature' }, { $ref: '#/components/parameters/ConnectionId' }, { name: phone, in: query, schema: { type: string } }, { name: email, in: query, schema: { type: string } }, { name: external_id, in: query, schema: { type: string } }]
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  customers: { type: array, maxItems: 20, items: { $ref: '#/components/schemas/AccountingCustomer' } }
+        default: { $ref: '#/components/responses/Error' }
+  /accounting/connections/{connection_id}/customers/{id}/balance:
+    get:
+      tags: [accounting]
+      operationId: getAccountingBalance
+      summary: "What the customer owes, per currency (never added up across currencies)"
+      parameters: [{ $ref: '#/components/parameters/Timestamp' }, { $ref: '#/components/parameters/Signature' }, { $ref: '#/components/parameters/ConnectionId' }, { $ref: '#/components/parameters/SystemId' }]
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  balance: { $ref: '#/components/schemas/AccountingBalance' }
+        default: { $ref: '#/components/responses/Error' }
+  /accounting/connections/{connection_id}/customers/{id}/invoices:
+    get:
+      tags: [accounting]
+      operationId: listAccountingCustomerInvoices
+      summary: "The customer's invoices, newest first, 50 a page"
+      parameters: [{ $ref: '#/components/parameters/Timestamp' }, { $ref: '#/components/parameters/Signature' }, { $ref: '#/components/parameters/ConnectionId' }, { $ref: '#/components/parameters/SystemId' }, { name: status, in: query, schema: { type: string, enum: [draft, open, partial, paid, overdue, cancelled] } }, { name: since, in: query, schema: { type: string, format: date } }, { name: page, in: query, schema: { type: integer, minimum: 1 } }]
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  invoices: { type: array, items: { $ref: '#/components/schemas/AccountingInvoice' } }
+                  page: { type: integer }
+                  next_page: { type: [integer, 'null'] }
+        default: { $ref: '#/components/responses/Error' }
+  /accounting/connections/{connection_id}/customers/{id}/payments:
+    get:
+      tags: [accounting]
+      operationId: listAccountingCustomerPayments
+      summary: "The customer's payments"
+      parameters: [{ $ref: '#/components/parameters/Timestamp' }, { $ref: '#/components/parameters/Signature' }, { $ref: '#/components/parameters/ConnectionId' }, { $ref: '#/components/parameters/SystemId' }, { name: since, in: query, schema: { type: string, format: date } }]
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  payments: { type: array, items: { $ref: '#/components/schemas/AccountingPayment' } }
+        default: { $ref: '#/components/responses/Error' }
+  /accounting/connections/{connection_id}/invoices/{id}:
+    get:
+      tags: [accounting]
+      operationId: getAccountingInvoice
+      summary: "One invoice, with its lines"
+      parameters: [{ $ref: '#/components/parameters/Timestamp' }, { $ref: '#/components/parameters/Signature' }, { $ref: '#/components/parameters/ConnectionId' }, { $ref: '#/components/parameters/SystemId' }]
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  invoice: { $ref: '#/components/schemas/AccountingInvoice' }
+        default: { $ref: '#/components/responses/Error' }
+  /accounting/connections/{connection_id}/invoices/{id}/payments:
+    post:
+      tags: [accounting]
+      operationId: recordAccountingPayment
+      summary: "Record a payment against the invoice (Odoo and ERPNext only; write_not_supported for the other three)"
+      description: "Needs a write key and an Idempotency-Key. A retry with the same Idempotency-Key is the same payment (answered 200 with duplicate true), never a second one. system_unavailable means the payment MAY be recorded: retry with the same key."
+      parameters: [{ $ref: '#/components/parameters/Timestamp' }, { $ref: '#/components/parameters/Signature' }, { $ref: '#/components/parameters/ConnectionId' }, { $ref: '#/components/parameters/SystemId' }, { name: Idempotency-Key, in: header, required: true, schema: { type: string, pattern: '^[A-Za-z0-9_-]{8,100}$' } }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [amount_minor, currency]
+              properties:
+                amount_minor: { type: integer, minimum: 1 }
+                currency: { type: string, pattern: '^[A-Z]{3}$' }
+                payment_date: { type: string, format: date }
+                reference: { type: string, maxLength: 140 }
+      responses:
+        '201':
+          description: Recorded
+          content:
+            application/json:
+              schema: { type: object, properties: { payment: { $ref: '#/components/schemas/AccountingPaymentRecorded' } } }
+        '200':
+          description: Recorded before (the same Idempotency-Key)
+          content:
+            application/json:
+              schema: { type: object, properties: { payment: { $ref: '#/components/schemas/AccountingPaymentRecorded' } } }
+        default: { $ref: '#/components/responses/Error' }
+  /accounting/connections/{connection_id}/changes/{kind}:
+    get:
+      tags: [accounting]
+      operationId: listAccountingChanges
+      summary: "Documents changed since a time, oldest change first (capability changes: Odoo and ERPNext)"
+      parameters: [{ $ref: '#/components/parameters/Timestamp' }, { $ref: '#/components/parameters/Signature' }, { $ref: '#/components/parameters/ConnectionId' }, { name: kind, in: path, required: true, schema: { type: string, enum: [invoices, payments, credit_notes] } }, { name: since, in: query, schema: { type: string, format: date-time } }, { name: offset, in: query, schema: { type: integer, minimum: 0 } }, { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100 } }]
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  invoices: { type: array, items: { $ref: '#/components/schemas/AccountingInvoice' } }
+                  payments: { type: array, items: { $ref: '#/components/schemas/AccountingPayment' } }
+                  credit_notes: { type: array, items: { $ref: '#/components/schemas/AccountingCreditNote' } }
+                  next: { type: [object, 'null'], description: 'The same since and the next offset; null when the page was not full.', properties: { since: { type: string }, offset: { type: integer } } }
+        default: { $ref: '#/components/responses/Error' }
+  /accounting/connections/{connection_id}/events:
+    get:
+      tags: [accounting]
+      operationId: listAccountingEvents
+      summary: "The connection's events (invoice.*, payment.*), oldest first, in the webhook shape"
+      parameters: [{ $ref: '#/components/parameters/Timestamp' }, { $ref: '#/components/parameters/Signature' }, { $ref: '#/components/parameters/ConnectionId' }, { name: after, in: query, schema: { type: integer } }, { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100 } }]
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  events: { type: array, items: { type: object, description: 'The webhook envelope: event, api_version, id, occurred_at, account, source, data.' } }
+                  next_after: { type: [integer, 'null'] }
+        default: { $ref: '#/components/responses/Error' }
 
 webhooks:
   order.status_change_requested:
@@ -784,13 +1188,53 @@ webhooks:
       summary: (event) An order's status changed on any connected store
       requestBody: { content: { application/json: { schema: { $ref: '#/components/schemas/EventStoreOrder' } } } }
       responses: { '200': { description: Received } }
+  message.delivery_fallback:
+    post:
+      summary: (event, since 1.1.0) A message sent with fallback went on another channel than WhatsApp
+      requestBody: { content: { application/json: { schema: { $ref: '#/components/schemas/EventDeliveryFallback' } } } }
+      responses: { '200': { description: Received } }
+  message.created:
+    post:
+      summary: (event, since 1.3.0) A customer or agent message, without its text; at most 60 a minute per webhook
+      requestBody: { content: { application/json: { schema: { $ref: '#/components/schemas/EventMessage' } } } }
+      responses: { '200': { description: Received } }
+  task.created:
+    post:
+      summary: (event, since 1.3.0) A task was created
+      requestBody: { content: { application/json: { schema: { $ref: '#/components/schemas/EventTask' } } } }
+      responses: { '200': { description: Received } }
+  task.updated:
+    post:
+      summary: (event, since 1.3.0) A task changed (not when it was marked done)
+      requestBody: { content: { application/json: { schema: { $ref: '#/components/schemas/EventTask' } } } }
+      responses: { '200': { description: Received } }
+  task.completed:
+    post:
+      summary: (event, since 1.3.0) A task was marked done
+      requestBody: { content: { application/json: { schema: { $ref: '#/components/schemas/EventTask' } } } }
+      responses: { '200': { description: Received } }
+  appointment.created:
+    post:
+      summary: (event, since 1.3.0) An appointment was booked or requested
+      requestBody: { content: { application/json: { schema: { $ref: '#/components/schemas/EventAppointment' } } } }
+      responses: { '200': { description: Received } }
+  appointment.updated:
+    post:
+      summary: (event, since 1.3.0) An appointment moved or its status, agent or type changed (not when cancelled)
+      requestBody: { content: { application/json: { schema: { $ref: '#/components/schemas/EventAppointment' } } } }
+      responses: { '200': { description: Received } }
+  appointment.cancelled:
+    post:
+      summary: (event, since 1.3.0) An appointment was cancelled
+      requestBody: { content: { application/json: { schema: { $ref: '#/components/schemas/EventAppointment' } } } }
+      responses: { '200': { description: Received } }
 
 components:
   securitySchemes:
     bearer:
       type: http
       scheme: bearer
-      description: A Hadir API key (`hdr_…`) with the scope `commerce` or `messaging`. Requests are also signed (see the description).
+      description: A Hadir API key (`hdr_…`) with the scope `commerce` or `messaging`. Requests are also signed (see the description), except with an automation key (since 1.3.0).
   parameters:
     Timestamp:
       name: X-Hadir-Timestamp
@@ -813,6 +1257,18 @@ components:
       required: true
       description: Your own id for the record.
       schema: { type: string, pattern: '^[A-Za-z0-9_.:-]{1,128}$' }
+    ConnectionId:
+      name: connection_id
+      in: path
+      required: true
+      description: The accounting connection's id (GET /accounting/connections).
+      schema: { type: integer }
+    SystemId:
+      name: id
+      in: path
+      required: true
+      description: The record's id in the accounting system.
+      schema: { type: string, maxLength: 140 }
     ConversationId:
       name: id
       in: path
@@ -880,6 +1336,14 @@ components:
                   title: { type: string }
                   channel: { type: string }
   schemas:
+    PrivateNote:
+      type: object
+      properties:
+        id: { type: integer }
+        conversation_id: { type: integer, description: The conversation number shown in the dashboard. }
+        content: { type: string }
+        private: { type: boolean, const: true }
+        created_at: { type: string, format: date-time }
     Error:
       type: object
       required: [error]
@@ -893,7 +1357,8 @@ components:
               enum: [unauthorized, signature_missing, signature_invalid, timestamp_skew, replayed, scope, feature_not_in_plan,
                      store_unavailable, not_found, invalid_json, invalid_request, validation_failed, idempotency_key_invalid,
                      idempotency_mismatch, idempotency_in_progress, outside_window, opted_out, number_paused,
-                     template_daily_cap, batch_too_large, conflict, rate_limited, internal]
+                     template_daily_cap, batch_too_large, conflict, rate_limited, connection_unavailable, not_supported,
+                     write_not_supported, idempotency_key_required, payment_refused, system_unavailable, internal]
             message: { type: string, description: "In the caller's language (Accept-Language en, else the workspace's)." }
             message_ar: { type: string }
             message_en: { type: string }
@@ -902,7 +1367,7 @@ components:
       type: object
       properties:
         prefix: { type: string, examples: ['hdr_ab12cd34ef_…'] }
-        scopes: { type: array, items: { type: string, enum: [commerce, messaging] } }
+        scopes: { type: array, items: { type: string, enum: [commerce, messaging, accounting] } }
     UnifiedStatus:
       type: string
       enum: [initial, confirmed, shipped, with_courier, delivered, cancelled, returned, closed]
@@ -936,6 +1401,14 @@ components:
             tracking_number: { type: string, maxLength: 128 }
             tracking_url: { type: string, format: uri }
             carrier: { type: string, maxLength: 128 }
+            status:
+              type: string
+              maxLength: 64
+              description: |
+                The shipment's own code, mapped in the store's settings as `shipping:<code>`. The order status
+                wins once it is delivered, cancelled, returned or closed; otherwise a mapped shipment code moves
+                the order forward only (initial < confirmed < shipped < with_courier < delivered) or to returned.
+                An unmapped one changes nothing. Send the order and shipment statuses together.
         items:
           type: array
           maxItems: 100
@@ -973,7 +1446,7 @@ components:
     CartInput:
       type: object
       properties:
-        consent: { type: boolean, deprecated: true, description: Accepted and ignored (no consent is needed since 2026-12-30). }
+        consent: { type: boolean, deprecated: true, description: Ignored. Older clients may still send it. }
         customer: { $ref: '#/components/schemas/CustomerInput' }
         total: { $ref: '#/components/schemas/Money' }
         currency: { type: string, minLength: 3, maxLength: 3 }
@@ -1072,6 +1545,14 @@ components:
         type: { type: string, enum: [outgoing, template] }
         status: { type: string }
         created_at: { type: string, format: date-time }
+        channel_used:
+          type: string
+          description: Since 1.1.0, only when the request sent `fallback`. The channel that carries the message.
+          examples: [whatsapp, sms, email, instagram, messenger, telegram]
+        fallback_reason:
+          type: [string, 'null']
+          description: Since 1.1.0, only when the request sent `fallback`. Why the message is not on WhatsApp; null when it is.
+          enum: [template_failed, template_refused, not_on_whatsapp, number_paused, template_daily_cap, null]
     Deal:
       type: object
       properties:
@@ -1108,7 +1589,8 @@ components:
         agent_id: { type: [integer, 'null'] }
     EventName:
       type: string
-      enum: [conversation.created, conversation.resolved, contact.created, csat.submitted, deal.stage_changed, order.created, order.status_changed]
+      enum: [conversation.created, conversation.resolved, contact.created, csat.submitted, deal.stage_changed, order.created, order.status_changed, message.delivery_fallback,
+             message.created, task.created, task.updated, task.completed, appointment.created, appointment.updated, appointment.cancelled]
     Webhook:
       type: object
       properties:
@@ -1179,6 +1661,41 @@ components:
                     currency: { type: [string, 'null'] }
                     placed_at: { type: [string, 'null'] }
                 customer: { type: object, properties: { name: { type: [string, 'null'] }, phone: { type: [string, 'null'] }, email: { type: [string, 'null'] } } }
+    EventDeliveryFallback:
+      allOf:
+        - $ref: '#/components/schemas/EventEnvelope'
+        - type: object
+          properties:
+            data:
+              type: object
+              properties:
+                message_id: { type: integer, description: The message id the send request answered with. }
+                delivered_message_id: { type: integer, description: The message that carried it on the fallback channel. }
+                conversation_id: { type: integer, description: The conversation of the delivered message. }
+                channel_used: { type: string, examples: [sms, email, instagram, messenger, telegram] }
+                fallback_reason: { type: string, enum: [template_failed, template_refused, not_on_whatsapp, number_paused, template_daily_cap] }
+                first_channel: { type: string, examples: [whatsapp] }
+    EventMessage:
+      allOf:
+        - $ref: '#/components/schemas/EventEnvelope'
+        - type: object
+          properties:
+            data:
+              type: object
+              description: Since 1.3.0. Never the message text or its attachments.
+              properties:
+                id: { type: integer }
+                conversation_id: { type: integer, description: The conversation's number in Hadir. }
+                inbox_id: { type: integer }
+                channel: { type: string, examples: [whatsapp, instagram, facebook_page, telegram, web_widget, email] }
+                contact_id: { type: [integer, 'null'] }
+                type: { type: string, enum: [incoming, outgoing, template] }
+                sender_type: { type: string, enum: [contact, agent, bot, system] }
+                created_at: { type: string, format: date-time }
+    EventTask:
+      allOf: [{ $ref: '#/components/schemas/EventEnvelope' }, { type: object, properties: { data: { $ref: '#/components/schemas/Task' } } }]
+    EventAppointment:
+      allOf: [{ $ref: '#/components/schemas/EventEnvelope' }, { type: object, properties: { data: { $ref: '#/components/schemas/Appointment' } } }]
     CallbackOrderStatus:
       allOf:
         - $ref: '#/components/schemas/EventEnvelope'
@@ -1191,6 +1708,9 @@ components:
                 number: { type: string }
                 status: { $ref: '#/components/schemas/UnifiedStatus' }
                 external_status: { type: string, description: "Your code for the status (from the store's map), else the unified one." }
+                external_shipping_status:
+                  type: string
+                  description: "Your shipment code for the status, when the store's map has one (shipping:<code>, sent without the prefix)."
                 previous_status: { type: string }
                 note: { type: string }
     CallbackNote:
@@ -1217,3 +1737,169 @@ components:
                 source: { type: string, enum: [notification, automated_campaign] }
                 channel: { type: [string, 'null'] }
                 sent_at: { type: string, format: date-time }
+
+    # Additive after api-v1.1 (owner bundle B, 2026-12-27): «رسائل التحويلات».
+    TransferMessageState:
+      type: string
+      enum: [reading, pending_trust, untrusted, parsed, matched, confirmed, dismissed, duplicate, not_money, ignored, unreadable]
+    Trust:
+      type: string
+      enum: [pending, trusted, untrusted]
+    TransferMessage:
+      type: object
+      properties:
+        id: { type: integer }
+        received_at: { type: string, format: date-time }
+        sender: { type: string, description: The sender exactly as the phone showed it (a name or a number). }
+        sender_name: { type: [string, 'null'] }
+        merchant_phone: { type: [string, 'null'] }
+        state: { $ref: '#/components/schemas/TransferMessageState' }
+        direction: { type: [string, 'null'], enum: [in, out, unknown, null] }
+        sender_id: { type: [integer, 'null'] }
+        sender_trust: { oneOf: [{ $ref: '#/components/schemas/Trust' }, { type: 'null' }] }
+        sender_kind: { type: [string, 'null'], enum: [alphanumeric, short_code, mobile, null] }
+        device_id: { type: [integer, 'null'] }
+        device_name: { type: [string, 'null'] }
+        device_trust: { oneOf: [{ $ref: '#/components/schemas/Trust' }, { type: 'null' }] }
+        amount: { type: [string, 'null'], description: A decimal string. }
+        currency: { type: [string, 'null'] }
+        paid_at: { type: [string, 'null'] }
+        reference: { type: [string, 'null'] }
+        counterparty: { type: [string, 'null'] }
+        via: { type: [string, 'null'], description: "What read it: a bank parser, universal, pattern, ai or agent." }
+        fields_source: { type: object, additionalProperties: { type: string } }
+        signals: { type: array, items: { type: string } }
+        candidates_count: { type: integer }
+        payment_receipt_id: { type: [integer, 'null'] }
+        order_reference: { type: [string, 'null'] }
+        conversation_id: { type: [integer, 'null'] }
+        confirmed_by: { type: [string, 'null'] }
+        confirmed_at: { type: [string, 'null'] }
+        duplicate_of_id: { type: [integer, 'null'] }
+        text_kept: { type: boolean }
+        text_removed: { type: boolean, description: 'True once the text was removed: after the retention the merchant picked (30, 90 or 365 days), or when the phone link was removed or the feature turned off. The read fields and the match stay.' }
+    TransferMessageDetail:
+      allOf:
+        - $ref: '#/components/schemas/TransferMessage'
+        - type: object
+          properties:
+            text: { type: [string, 'null'], description: The text while «حفظ نص الرسالة» keeps it; never for a code or money going out. }
+            steps: { type: array, items: { type: object, properties: { at: { type: string }, step: { type: string }, result: { type: string }, detail: { type: object } } } }
+            corrections: { type: array, items: { type: object } }
+            candidates:
+              type: array
+              items:
+                type: object
+                properties:
+                  key: { type: string }
+                  kind: { type: string, enum: [store_order, cod] }
+                  reference: { type: [string, 'null'] }
+                  total: { type: [string, 'null'] }
+                  currency: { type: [string, 'null'] }
+                  deposit: { type: boolean }
+                  evidence: { type: array, items: { type: string, enum: [amount, time, reference, name, receipt] } }
+                  placed_at: { type: [string, 'null'] }
+            conversation_display_id: { type: [integer, 'null'] }
+    TransferSender:
+      type: object
+      properties:
+        id: { type: integer }
+        sender: { type: string }
+        name: { type: [string, 'null'] }
+        kind: { type: string, enum: [alphanumeric, short_code, mobile] }
+        trust: { $ref: '#/components/schemas/Trust' }
+        messages_count: { type: integer }
+        first_seen_at: { type: string, format: date-time }
+        last_seen_at: { type: string, format: date-time }
+        trust_changed_at: { type: [string, 'null'] }
+        trust_changed_by: { type: [string, 'null'] }
+        method: { type: [string, 'null'], description: The payment-method card the sender's name looks like. }
+    TransferDevice:
+      type: object
+      properties:
+        id: { type: integer }
+        device_key: { type: string }
+        name: { type: [string, 'null'] }
+        trust: { $ref: '#/components/schemas/Trust' }
+        messages_count: { type: integer }
+        first_seen_at: { type: string, format: date-time }
+        last_seen_at: { type: string, format: date-time }
+        trust_changed_at: { type: [string, 'null'] }
+        trust_changed_by: { type: [string, 'null'] }
+    AccountingMoney:
+      type: object
+      description: "Integer minor units in the system's own currency (never converted), and the amount as decimal text."
+      properties:
+        minor: { type: integer }
+        currency: { type: string }
+        amount: { type: string, examples: ['115.0'] }
+    AccountingConnection:
+      type: object
+      properties:
+        id: { type: integer }
+        system: { type: string, enum: [odoo, erpnext, daftra, qoyod, zoho_books] }
+        name: { type: [string, 'null'] }
+        status: { type: string, enum: [connected, degraded, expired, disconnected] }
+        capabilities: { type: array, items: { type: string, enum: [customers, balance, invoices, payments, changes, record_payment] } }
+    AccountingCustomer:
+      type: object
+      properties:
+        id: { type: string }
+        name: { type: [string, 'null'] }
+        phone: { type: [string, 'null'] }
+        email: { type: [string, 'null'] }
+    AccountingBalance:
+      type: object
+      properties:
+        due: { $ref: '#/components/schemas/AccountingMoney' }
+        overdue: { $ref: '#/components/schemas/AccountingMoney' }
+        as_of: { type: string }
+        by_currency: { type: object, additionalProperties: { $ref: '#/components/schemas/AccountingMoney' } }
+    AccountingInvoice:
+      type: object
+      properties:
+        id: { type: string }
+        number: { type: [string, 'null'] }
+        status: { type: string, enum: [draft, open, partial, paid, overdue, cancelled] }
+        customer_id: { type: [string, 'null'] }
+        issued_on: { type: [string, 'null'], format: date }
+        due_on: { type: [string, 'null'], format: date }
+        total: { $ref: '#/components/schemas/AccountingMoney' }
+        due: { $ref: '#/components/schemas/AccountingMoney' }
+        public_url: { type: [string, 'null'], description: "The customer's own https link where the system has one." }
+        lines:
+          type: array
+          items:
+            type: object
+            properties:
+              name: { type: string }
+              quantity: { type: number }
+              unit: { $ref: '#/components/schemas/AccountingMoney' }
+              total: { $ref: '#/components/schemas/AccountingMoney' }
+    AccountingPayment:
+      type: object
+      properties:
+        id: { type: string }
+        number: { type: [string, 'null'] }
+        reference: { type: [string, 'null'] }
+        status: { type: [string, 'null'] }
+        invoice_ids: { type: array, items: { type: string } }
+        amount: { $ref: '#/components/schemas/AccountingMoney' }
+        payment_method: { type: [string, 'null'] }
+        paid_at: { type: [string, 'null'] }
+    AccountingCreditNote:
+      type: object
+      properties:
+        id: { type: string }
+        number: { type: [string, 'null'] }
+        invoice_id: { type: [string, 'null'] }
+        status: { type: string, enum: [posted, draft, cancelled] }
+        customer_id: { type: [string, 'null'] }
+        total: { $ref: '#/components/schemas/AccountingMoney' }
+        issued_on: { type: [string, 'null'], format: date }
+    AccountingPaymentRecorded:
+      type: object
+      properties:
+        id: { type: string }
+        number: { type: [string, 'null'] }
+        duplicate: { type: boolean, description: "True when the same Idempotency-Key recorded it before." }

@@ -1,4 +1,4 @@
-use crate::{signer::sign_request, Commerce, Error, Messaging};
+use crate::{signer::sign_request, Accounting, Commerce, Error, Messaging};
 use serde::Serialize;
 use serde_json::{Map, Value};
 use std::future::Future;
@@ -102,6 +102,8 @@ impl Client {
 
     pub fn commerce(&self) -> Commerce { Commerce { client: self.clone() } }
     pub fn messaging(&self) -> Messaging { Messaging { client: self.clone() } }
+    /// Invoices, balances and payments from the connected accounting systems; writes work for Odoo and ERPNext only.
+    pub fn accounting(&self) -> Accounting { Accounting { client: self.clone() } }
 
     /// One signed call. `path` is relative to /api/v1/hadir, e.g. "/commerce/orders/A-1001".
     pub async fn request<B: Serialize + ?Sized>(&self, method: &str, path: &str, body: Option<&B>, query: &[(&str, String)], idempotency_key: Option<&str>) -> Result<Map<String, Value>, Error> {

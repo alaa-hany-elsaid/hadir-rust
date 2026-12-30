@@ -4,7 +4,7 @@ use crate::{Client, Error};
 use serde::Serialize;
 use serde_json::{Map, Value};
 
-/// The messaging part of the Hadir API v1 (16 endpoints).
+/// The messaging part of the Hadir API v1 (23 endpoints).
 #[derive(Clone)]
 pub struct Messaging {
     pub(crate) client: Client,
@@ -21,7 +21,12 @@ impl Messaging {
         self.client.request("POST", "/messaging/messages", Some(body), &[], idempotency_key).await
     }
 
-    /// Create a contact, or update the one with the same phone, email or identifier. `POST /api/v1/hadir/messaging/contacts`
+    /// (since 1.3.0) Find contacts by exact phone and/or email. `GET /api/v1/hadir/messaging/contacts`
+    pub async fn find_contacts(&self, query: &[(&str, String)]) -> Result<Map<String, Value>, Error> {
+        self.client.request("GET", "/messaging/contacts", None::<&()>, query, None).await
+    }
+
+    /// Create a contact, or complete the one with the same phone, email or identifier. `POST /api/v1/hadir/messaging/contacts`
     pub async fn upsert_contact<B: Serialize + ?Sized>(&self, body: &B, idempotency_key: Option<&str>) -> Result<Map<String, Value>, Error> {
         self.client.request("POST", "/messaging/contacts", Some(body), &[], idempotency_key).await
     }
@@ -34,6 +39,11 @@ impl Messaging {
     /// Add or remove labels (labels must exist in the workspace). `POST /api/v1/hadir/messaging/conversations/{id}/labels`
     pub async fn conversation_labels<B: Serialize + ?Sized>(&self, id: &str, body: &B, idempotency_key: Option<&str>) -> Result<Map<String, Value>, Error> {
         self.client.request("POST", &format!("/messaging/conversations/{}/labels", urlencoding::encode(id)), Some(body), &[], idempotency_key).await
+    }
+
+    /// Add a private note to a conversation (seen by the team only, never sent to the customer; since 1.4.0). `POST /api/v1/hadir/messaging/conversations/{id}/notes`
+    pub async fn add_private_note<B: Serialize + ?Sized>(&self, id: &str, body: &B, idempotency_key: Option<&str>) -> Result<Map<String, Value>, Error> {
+        self.client.request("POST", &format!("/messaging/conversations/{}/notes", urlencoding::encode(id)), Some(body), &[], idempotency_key).await
     }
 
     /// Assign to an agent of the inbox and/or a team (null unassigns). `POST /api/v1/hadir/messaging/conversations/{id}/assignment`
@@ -89,5 +99,30 @@ impl Messaging {
     /// Remove a subscription. `DELETE /api/v1/hadir/messaging/webhooks/{id}`
     pub async fn unsubscribe_webhook(&self, id: &str) -> Result<Map<String, Value>, Error> {
         self.client.request("DELETE", &format!("/messaging/webhooks/{}", urlencoding::encode(id)), None::<&()>, &[], None).await
+    }
+
+    /// (since 1.3.0) The latest events of one type, newest first, for polling triggers. `GET /api/v1/hadir/messaging/events/recent`
+    pub async fn recent_events(&self, query: &[(&str, String)]) -> Result<Map<String, Value>, Error> {
+        self.client.request("GET", "/messaging/events/recent", None::<&()>, query, None).await
+    }
+
+    /// The transfer messages the merchant's phones forwarded, newest first (needs «رسائل التحويلات» in the plan). `GET /api/v1/hadir/messaging/transfer_messages`
+    pub async fn list_transfer_messages(&self, query: &[(&str, String)]) -> Result<Map<String, Value>, Error> {
+        self.client.request("GET", "/messaging/transfer_messages", None::<&()>, query, None).await
+    }
+
+    /// One transfer message with its text (while kept), each step and the candidate orders. `GET /api/v1/hadir/messaging/transfer_messages/{id}`
+    pub async fn get_transfer_message(&self, id: &str) -> Result<Map<String, Value>, Error> {
+        self.client.request("GET", &format!("/messaging/transfer_messages/{}", urlencoding::encode(id)), None::<&()>, &[], None).await
+    }
+
+    /// The senders of transfer messages and their trust, newest first. `GET /api/v1/hadir/messaging/transfer_senders`
+    pub async fn list_transfer_senders(&self) -> Result<Map<String, Value>, Error> {
+        self.client.request("GET", "/messaging/transfer_senders", None::<&()>, &[], None).await
+    }
+
+    /// The phones that forward transfer messages and their trust, newest first. `GET /api/v1/hadir/messaging/transfer_devices`
+    pub async fn list_transfer_devices(&self) -> Result<Map<String, Value>, Error> {
+        self.client.request("GET", "/messaging/transfer_devices", None::<&()>, &[], None).await
     }
 }

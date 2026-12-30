@@ -16,6 +16,11 @@ impl Commerce {
         self.client.request("POST", "/commerce/ping", None::<&()>, &[], idempotency_key).await
     }
 
+    /// Check the key, the store and the clock, with its optional body. `POST /api/v1/hadir/commerce/ping`
+    pub async fn commerce_ping_with_body<B: Serialize + ?Sized>(&self, body: &B, idempotency_key: Option<&str>) -> Result<Map<String, Value>, Error> {
+        self.client.request("POST", "/commerce/ping", Some(body), &[], idempotency_key).await
+    }
+
     /// The unified statuses and the store's codes mapped to each. `GET /api/v1/hadir/commerce/statuses`
     pub async fn commerce_statuses(&self) -> Result<Map<String, Value>, Error> {
         self.client.request("GET", "/commerce/statuses", None::<&()>, &[], None).await

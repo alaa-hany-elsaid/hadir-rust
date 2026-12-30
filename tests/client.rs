@@ -115,3 +115,34 @@ fn webhook_verification() {
     assert_eq!(hadirchat::construct_event(body, Some(&ts), Some(&sig), "cb").unwrap()["event"], "order.cod_confirmed");
     assert!(hadirchat::construct_event(body, Some(&ts), Some("sha256=00"), "cb").is_err());
 }
+
+#[tokio::test]
+async fn accounting_payment_is_signed_under_accounting_with_the_callers_key() {
+    let f = Fake::new(vec![Step::Ok(201, r#"{"payment":{"id":"PBNK1/2026/00004","duplicate":false}}"#, vec![])]);
+    let c = Client::builder("hdr_test_key", "test-secret").transport(f.clone()).no_sleep().build();
+    let answer = c
+        .accounting()
+        .record_accounting_payment("7", "INV/2026/00013", &serde_json::json!({"amount_minor": 35000, "currency": "SAR", "reference": "FT1"}), Some("bank-FT1"))
+        .await
+        .unwrap();
+    let path = "/api/v1/hadir/accounting/connections/7/invoices/INV%2F2026%2F00013/payments";
+    // Read the headers before taking the lock that `seen` holds (f.header locks it too).
+    let key = f.header(0, "Idempotency-Key");
+    let ts = f.header(0, "X-Hadir-Timestamp").unwrap();
+    let sig = f.header(0, "X-Hadir-Signature").unwrap();
+    let seen = f.seen.lock().unwrap();
+    let r = &seen[0];
+    assert!(r.url.ends_with(path), "{}", r.url);
+    assert_eq!(key.as_deref(), Some("bank-FT1"));
+    assert_eq!(sig, hm("test-secret", &format!("{}.POST.{}.{}", ts, path, r.body.clone().unwrap())));
+    assert_eq!(answer["payment"]["duplicate"], serde_json::json!(false));
+}
+
+#[tokio::test]
+async fn accounting_customer_search_sends_one_filter() {
+    let f = Fake::new(vec![Step::Ok(200, r#"{"customers":[]}"#, vec![])]);
+    let c = Client::builder("k", "s").transport(f.clone()).no_sleep().build();
+    c.accounting().find_accounting_customers("7", &[("phone", "+966500000009".to_string())]).await.unwrap();
+    let url = f.seen.lock().unwrap()[0].url.clone();
+    assert!(url.ends_with("?phone=%2B966500000009"), "{}", url);
+}

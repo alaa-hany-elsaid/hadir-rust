@@ -1,4 +1,4 @@
-//! Official Rust SDK for the Hadir Chat API v1 (commerce and messaging).
+//! Official Rust SDK for the Hadir Chat API v1 (commerce, messaging and accounting).
 //!
 //! ```no_run
 //! # async fn run() -> Result<(), hadirchat::Error> {
@@ -7,6 +7,7 @@
 //! # Ok(()) }
 //! ```
 mod client;
+mod accounting;
 mod commerce;
 mod error;
 mod messaging;
@@ -15,6 +16,7 @@ pub mod signer;
 pub mod webhook;
 
 pub use client::{Client, ClientBuilder, RawRequest, RawResponse, Transport, TransportFuture, BASE_URL, VERSION};
+pub use accounting::Accounting;
 pub use commerce::Commerce;
 pub use error::Error;
 pub use messaging::Messaging;
