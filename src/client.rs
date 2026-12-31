@@ -94,7 +94,14 @@ impl ClientBuilder {
 }
 
 impl Client {
+    /// A key with its signing secret: every call is signed.
     pub fn new(key: impl Into<String>, secret: impl Into<String>) -> Self { Self::builder(key, secret).build() }
+
+    /// An automation key («مفتاح الأتمتة»): bearer only, nothing is signed.
+    pub fn automation(key: impl Into<String>) -> Self { Self::builder(key, "").build() }
+
+    /// An automation key with options (base URL, retries, transport).
+    pub fn automation_builder(key: impl Into<String>) -> ClientBuilder { Self::builder(key, "") }
 
     pub fn builder(key: impl Into<String>, secret: impl Into<String>) -> ClientBuilder {
         ClientBuilder { key: key.into(), secret: secret.into(), base_url: BASE_URL.into(), max_retries: 3, transport: None, sleep: true, clock: None }
@@ -127,9 +134,12 @@ impl Client {
                 ("Content-Type".to_string(), "application/json".to_string()),
                 ("Accept".to_string(), "application/json".to_string()),
                 ("User-Agent".to_string(), format!("hadir-rust/{}", VERSION)),
-                ("X-Hadir-Timestamp".to_string(), ts.clone()),
-                ("X-Hadir-Signature".to_string(), sign_request(&i.secret, &ts, &method, &full, &raw)),
             ];
+            // An automation key is bearer only; every other key signs each attempt.
+            if !i.secret.is_empty() {
+                headers.push(("X-Hadir-Timestamp".to_string(), ts.clone()));
+                headers.push(("X-Hadir-Signature".to_string(), sign_request(&i.secret, &ts, &method, &full, &raw)));
+            }
             if let Some(k) = &key {
                 headers.push(("Idempotency-Key".to_string(), k.clone()));
             }
