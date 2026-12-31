@@ -146,3 +146,15 @@ async fn accounting_customer_search_sends_one_filter() {
     let url = f.seen.lock().unwrap()[0].url.clone();
     assert!(url.ends_with("?phone=%2B966500000009"), "{}", url);
 }
+
+// 0.2.0: an automation key («مفتاح الأتمتة») is bearer only — no secret, no signature headers.
+#[tokio::test]
+async fn an_automation_key_sends_the_bearer_alone() {
+    let f = Fake::new(vec![Step::Ok(201, r#"{"message":{"id":1}}"#, vec![])]);
+    let c = Client::automation_builder("hdr_test_auto").transport(f.clone()).no_sleep().build();
+    c.messaging().send_message(&serde_json::json!({"conversation_id": 7, "text": "hi"}), None).await.unwrap();
+    assert_eq!(f.header(0, "Authorization").as_deref(), Some("Bearer hdr_test_auto"));
+    assert!(f.header(0, "X-Hadir-Signature").is_none());
+    assert!(f.header(0, "X-Hadir-Timestamp").is_none());
+    assert!(f.header(0, "Idempotency-Key").is_some());
+}
